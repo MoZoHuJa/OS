@@ -924,9 +924,22 @@ func (m *Manager) recoverReleasingAllocation(allocationID, token string) (alloca
 	}
 
 	// No reservation records: the RESERVING-scan orphan abort owns the
-	// no-claim case; nothing can be driven here. Keep the persisted state —
-	// the caller reports a still-RELEASING allocation as blocked release work.
+	// no-claim case. v21.0 (audit V6): a RELEASING allocation whose
+	// cleanup is already verified (workload stop proved the container
+	// gone) but which never had a bundle must still converge —
+	// previously it hung in RELEASING forever, reported blocked on
+	// every pass. Complete it; anything else keeps its state.
 	if len(reservations) == 0 {
+		if record.State == allocation.StateReleasing && record.CleanupVerified {
+			releaser, ok := m.allocVal.(allocationReleaseReconciler)
+			if !ok {
+				return "", fmt.Errorf("%w: allocation validator does not support release reconciliation", ErrReconciliationRequired)
+			}
+			if err := releaser.CompleteAllocationRelease(allocationID); err != nil {
+				return record.State, fmt.Errorf("cannot complete empty-bundle release of allocation %s: %w", allocationID, err)
+			}
+			return allocation.StateReleased, nil
+		}
 		return record.State, nil
 	}
 
