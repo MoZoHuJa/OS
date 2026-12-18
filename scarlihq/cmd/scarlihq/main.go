@@ -22,6 +22,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/compute"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/gateway"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
@@ -811,6 +812,54 @@ func main() {
 		log.Printf("Profile authentication: SINGLE-USER mode (SCARLIHQ_SINGLE_USER=true, explicit) — the household token is the ONE identity (the admin); profile references select policy contexts, they do not isolate users (KPK-19.6.6-P1-01)")
 	} else {
 		log.Printf("Profile authentication: single-user (implicit — no per-profile tokens configured and SCARLIHQ_SINGLE_USER is unset): the household token is the ONE identity. For household isolation create /etc/scarlix/profile-tokens.conf (profile:token per line, chmod 400) or set SCARLIHQ_PROFILE_TOKENS=name:token,... — see docs/SCARLIX_SECURITY_MAP.md (KPK-19.6.6-P1-01)")
+	}
+
+	// v21.2 (roadmap §3.2, decisions 5A/6C/7A): the own OpenAI-compatible
+	// gateway — opt-in like every surface. Disabled (default), the /v1/*
+	// routes do not exist and LiteLLM keeps serving clients until the
+	// migration slice. Enabled requires a valid config file
+	// (SCARLIHQ_GATEWAY_CONFIG, scarlix.gateway/v1: t1 SGLang/vLLM +
+	// t2 BeeLlama production tiers, t3 InferSSD experimental and refused
+	// by production routing, per-model manifest shape); an invalid
+	// config aborts startup — the gateway never boots on a guessed
+	// registry. Per-profile keys resolve through the SAME authenticator
+	// and the SAME budget ledger as /api/ai/chat (a budgeted profile
+	// without a ledger is refused 503, fail-closed); when the AI runtime
+	// ledger is not configured, SCARLIHQ_GATEWAY_BUDGET_LEDGER declares
+	// the ledger path for the gateway alone.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_GATEWAY_ENABLED")), "true") {
+		configPath := strings.TrimSpace(os.Getenv("SCARLIHQ_GATEWAY_CONFIG"))
+		if configPath == "" {
+			log.Fatal("gateway enabled but SCARLIHQ_GATEWAY_CONFIG is missing (path to the scarlix.gateway/v1 config — tiers and models are declared, never guessed)")
+		}
+		gwConfig, err := gateway.LoadConfig(configPath)
+		if err != nil {
+			log.Fatalf("gateway configuration failed: %v (fix the config — an invalid registry is never a silent fall-back)", err)
+		}
+		budgetLedger := apiHandler.BudgetLedger()
+		if budgetLedger == nil {
+			if ledgerPath := strings.TrimSpace(os.Getenv("SCARLIHQ_GATEWAY_BUDGET_LEDGER")); ledgerPath != "" {
+				ledger, lerr := profiles.NewBudgetLedger(ledgerPath)
+				if lerr != nil {
+					log.Fatalf("gateway budget ledger initialization failed: %v (never run on a tampered usage ledger)", lerr)
+				}
+				budgetLedger = ledger
+			} else {
+				log.Println("WARNING: gateway enabled without a budget ledger — profiles declaring a monthly token budget will be refused 503 (fail closed) until SCARLIHQ_GATEWAY_BUDGET_LEDGER or the AI runtime ledger is configured")
+			}
+		}
+		gw, err := gateway.New(gwConfig, gateway.Deps{
+			Auth:    apiHandler.Authenticator(),
+			Limiter: authLimiter,
+			Budget:  budgetLedger,
+		})
+		if err != nil {
+			log.Fatalf("gateway construction failed: %v", err)
+		}
+		gw.RegisterRoutes(mux)
+		log.Printf("OpenAI gateway enabled (/v1/chat/completions, /v1/completions, /v1/embeddings, /v1/models — per-profile keys, budget reserve/settle, audit without prompt content, t1->t2 failover before the first byte, InferSSD t3 refused, no cloud fallback; config %s)", configPath)
+	} else {
+		log.Printf("OpenAI gateway disabled; set SCARLIHQ_GATEWAY_ENABLED=true + SCARLIHQ_GATEWAY_CONFIG=<path> to enable (/v1/* — v21.2 own gateway, LiteLLM replacement candidate)")
 	}
 
 	apiHandler.RegisterRoutes(mux)

@@ -5672,6 +5672,55 @@ check_45_host_inventory_v21_0() {
     pass "v21.0 host inventory: versioned host-bridge transport with GPU UUIDs, fail-closed stale/missing, resources wired"
 }
 
+# check_46 — v21.2 gateway core: opt-in OpenAI surface in ScarliHQ,
+# per-profile keys + budget ledger + audit without prompt content,
+# t1->t2 failover before the first byte, InferSSD t3 refused by
+# production routing, no cloud fallback shape configurable.
+check_46_gateway_v21_2() {
+    echo "--- [46] v21.2 gateway: opt-in /v1 surface, 2+1 tiers, budget+audit, t3 refused, no cloud"
+    local gw_src="$REPO_DIR/scarlihq/internal/gateway/gateway.go"
+    local main_go="$REPO_DIR/scarlihq/cmd/scarlihq/main.go"
+    for f in "$gw_src" "$main_go"; do
+        if [[ ! -f "$f" ]]; then
+            fail "v21.2 gateway source missing: $f"
+            return
+        fi
+    done
+    if ! grep -q 'SCARLIHQ_GATEWAY_ENABLED' "$main_go" || ! grep -q 'SCARLIHQ_GATEWAY_CONFIG' "$main_go"; then
+        fail "gateway must be opt-in via SCARLIHQ_GATEWAY_ENABLED + config (v21.2)"
+        return
+    fi
+    if ! grep -q 'scarlix.gateway/v1' "$gw_src" || ! grep -q 'experimental_tier_disabled' "$gw_src"; then
+        fail "gateway config must be versioned and t3 refused by production routing (v21.2, decision 7A)"
+        return
+    fi
+    if ! grep -q 'airt.Endpoint(tier.BaseURL).Validate()' "$gw_src"; then
+        fail "backend URLs must pass the local-only endpoint validation — no cloud fallback shape (v21.2)"
+        return
+    fi
+    if grep -qE 'api\.openai\.com|anthropic|generativelanguage' "$gw_src"; then
+        fail "gateway must not carry a cloud provider fallback (v21.2)"
+        return
+    fi
+    if ! grep -q 'Reserve(profile.Name' "$gw_src" || ! grep -q 'insufficient_quota' "$gw_src"; then
+        fail "gateway budget must reserve before forwarding and 429 on exhaustion (v21.2)"
+        return
+    fi
+    if ! grep -q 'budget_ledger_unavailable' "$gw_src"; then
+        fail "budgeted profile without a ledger must fail closed (v21.2)"
+        return
+    fi
+    if grep -qE 'Prompt|prompt_content|Messages.*json' "$gw_src"; then
+        fail "gateway audit record must not carry prompt content fields (v21.2)"
+        return
+    fi
+    if ! grep -q '/v1/chat/completions' "$gw_src" || ! grep -q '/v1/embeddings' "$gw_src" || ! grep -q '/v1/models' "$gw_src"; then
+        fail "gateway must serve the OpenAI surface (chat/completions/embeddings/models) (v21.2)"
+        return
+    fi
+    pass "v21.2 gateway: opt-in /v1, per-profile keys, reserve/settle budget, audit without prompts, t3 refused, no cloud fallback"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -5722,6 +5771,7 @@ SMOKE_CHECKS=(
     check_43_production_control_plane_v20_0_0
     check_44_joined_lifecycle_v21_0
     check_45_host_inventory_v21_0
+    check_46_gateway_v21_2
 )
 
 run_check() {
