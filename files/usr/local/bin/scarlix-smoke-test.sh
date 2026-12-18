@@ -1789,7 +1789,9 @@ check_25_agent_fabric_runtimes() {
         return
     fi
     # WS /ws/bar: ticket reserved BEFORE upgrade, shared wsSlots, nil bus 503.
-    if ! grep -q "api.ReserveWSTicket" "$wsbar_src"; then
+    # v21.0: reservation goes through checkTicket (rate limiter +
+    # ReserveWSTicket in ws.go) — assert both halves, same discipline.
+    if ! grep -q "checkTicket" "$wsbar_src" || ! grep -q "api.ReserveWSTicket" "$REPO_DIR/scarlihq/internal/webui/ws.go"; then
         fail "/ws/bar must reserve the single-use ticket BEFORE upgrader.Upgrade (the /ws discipline)"
         return
     fi
@@ -4407,7 +4409,9 @@ check_38_aggregate_admission_v19_7_1() {
     # mask code).
     local stripped_mgr
     stripped_mgr=$(_strip_go_comments "$adm_manager")
-    if ! printf '%s\n' "$stripped_mgr" | grep -q 'EXCLUSIVE GPU assignment only'; then
+    # v21.0: here-string, not printf|grep -q (pipefail+SIGPIPE flake,
+    # same class as the v19.3.2 gaming-install fix above).
+    if ! grep -q 'EXCLUSIVE GPU assignment only' <<<"$stripped_mgr"; then
         fail "admission must admit EXCLUSIVE GPU assignment only in v19.7.1 (roadmap §6: exclusive mode remains the safe default — sharing without compute-share enforcement is a phantom capability)"
         return
     fi
