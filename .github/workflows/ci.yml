@@ -77,6 +77,14 @@ jobs:
         if: always()  # v21.0: a smoke failure must not hide the other suites
         run: |
           bash tests/test_dependency_inventory.sh
+      - name: Compose privilege invariant test
+        if: always()  # v21.0: a smoke failure must not hide the other suites
+        run: |
+          bash tests/test_compose_privilege.sh
+      - name: Upgrade sync (rsync excludes + backup) test
+        if: always()  # v21.0: a smoke failure must not hide the other suites
+        run: |
+          bash tests/test_upgrade_sync.sh
       - name: Install ffmpeg for media-tools test
         if: always()  # v21.0: a smoke failure must not hide the other suites
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -352,7 +360,7 @@ jobs:
 # (the fabric planner), api (the fabric HTTP surface).
       - name: Lifecycle, host bridge and fabric race tests
         working-directory: scarlihq
-        run: go test -race ./internal/allocation ./internal/inventory ./internal/reservation ./internal/workload ./internal/hostbridge ./internal/compute ./internal/nodeidentity ./internal/fabric ./internal/nodeagent ./internal/planner ./internal/api ./internal/admission ./internal/agentfabric ./internal/agentkernel ./internal/profiles
+        run: go test -race ./internal/allocation ./internal/inventory ./internal/reservation ./internal/workload ./internal/hostbridge ./internal/compute ./internal/nodeidentity ./internal/fabric ./internal/nodeagent ./internal/planner ./internal/api ./internal/authlimit ./internal/admission ./internal/agentfabric ./internal/agentkernel ./internal/profiles
 
   # v17.9.8 P2: Real ScarliHQ Docker build (catches Dockerfile + go.mod issues)
   # v17.9.9 P2: Added runtime smoke test (container starts + /api/health responds)
@@ -395,7 +403,7 @@ jobs:
           # v18.7.6 P1: read version from VERSION file (was: hardcoded "18.5.1" → stale)
           SCARLIX_VERSION=$(cat VERSION)
           echo "{\"timestamp\":\"$TS\",\"version\":\"$SCARLIX_VERSION\",\"mode\":\"unknown\",\"mode_transition\":{\"requested\":\"\",\"state\":\"none\",\"retry_count\":0,\"last_error\":\"\",\"last_timestamp\":\"\"},\"gpus\":[],\"containers\":[],\"disk\":{}}" > /tmp/scarlix-test/host-status.json
-          docker run -d --name scarlihq-test -p 8090:8090 \
+          docker run -d --name scarlihq-test -p 127.0.0.1:8090:8090 -e SCARLIHQ_BIND=0.0.0.0 \
             -e SCARLIHQ_TOKEN=test-token \
             -v /tmp/scarlix-test:/var/lib/scarlix:ro \
             -v /tmp/scarlix-test/bridge-input:/var/lib/scarlix/bridge-input:rw \
@@ -492,7 +500,7 @@ jobs:
           echo "{\"timestamp\":\"$TS\",\"version\":\"$SCARLIX_VERSION\",\"mode\":\"unknown\",\"mode_transition\":{\"requested\":\"\",\"state\":\"none\",\"retry_count\":0,\"last_error\":\"\",\"last_timestamp\":\"\"},\"gpus\":[],\"containers\":[],\"disk\":{}}" > /tmp/scarlix-test/host-status.json
 
           # Start ScarliHQ
-          docker run -d --name scarlihq-int -p 8090:8090 \
+          docker run -d --name scarlihq-int -p 127.0.0.1:8090:8090 -e SCARLIHQ_BIND=0.0.0.0 \
             -e SCARLIHQ_TOKEN=test-token \
             -v /tmp/scarlix-test:/var/lib/scarlix:ro \
             -v /tmp/scarlix-test/bridge-input:/var/lib/scarlix/bridge-input:rw \
