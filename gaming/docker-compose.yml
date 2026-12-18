@@ -40,7 +40,16 @@ services:
       - /dev/input:/dev/input:ro
     devices: [/dev/dri, /dev/uinput, /dev/nvidia0, /dev/nvidiactl, /dev/nvidia-modeset, /dev/nvidia-uvm]
     environment: [DISPLAY=:0, TZ=Europe/Bratislava]
-    privileged: true
+    # v21.0 (audit V2): privileged:true removed — it granted every
+    # capability + device access. Sunshine needs the explicit devices
+    # above and SYS_ADMIN for input/display plumbing. HW VERIFICATION
+    # OPEN: confirm TV-mode streaming + virtual input on the target
+    # host; if a capability is missing, add the single cap, do not
+    # restore privileged. network_mode: host stays for now (mDNS
+    # discovery + dynamic UDP ports); moving to published ports is an
+    # operator decision documented in the v21.0 security proposal.
+    cap_add: [SYS_ADMIN]
+    security_opt: [no-new-privileges:true]
     profiles: [tv]
   
   jellyfin:

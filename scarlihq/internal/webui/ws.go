@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/MoZoHuJa/OS/scarlihq/internal/api"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/profiles"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/scarlix_mode"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/status"
@@ -16,10 +17,12 @@ import (
 )
 
 // v17.9.9 P1: proper CIDR origin check (was: strings.HasPrefix — missed https, no real IP validation).
-// Allowed networks: 127.0.0.1/32, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16.
+// Allowed networks: loopback (v4+v6), LAN private ranges, and the
+// CGNAT/tailnet range 100.64.0.0/10 (v21.0: dashboard over Tailscale
+// was REST-ok but WS-rejected).
 // Accepts both http:// and https:// origins.
 var allowedNetworks = func() []*net.IPNet {
-	cidrs := []string{"127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+	cidrs := []string{"127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"}
 	nets := make([]*net.IPNet, 0, len(cidrs))
 	for _, c := range cidrs {
 		if _, n, err := net.ParseCIDR(c); err == nil {
@@ -28,6 +31,33 @@ var allowedNetworks = func() []*net.IPNet {
 	}
 	return nets
 }()
+
+// v21.0 (audit V4): the shared failed-auth limiter, wired once by
+// main via ConfigureAuthLimiter — invalid WS ticket guesses count
+// against the same per-IP budget as REST/MCP failures.
+var authLimiter *authlimit.Limiter
+
+// ConfigureAuthLimiter wires the shared failed-auth rate limiter.
+func ConfigureAuthLimiter(l *authlimit.Limiter) {
+	authLimiter = l
+}
+
+// checkTicket applies the rate limiter around ticket reservation:
+// blocked IPs get 429 before the ticket store is touched, an invalid
+// presented ticket counts as a failure, a valid one clears the bucket.
+func checkTicket(w http.ResponseWriter, r *http.Request, ticket string) bool {
+	if ok, retry := authLimiter.Allow(r.RemoteAddr); !ok {
+		authlimit.Reject(w, retry)
+		return false
+	}
+	if !api.ReserveWSTicket(ticket) {
+		authLimiter.Fail(r.RemoteAddr)
+		http.Error(w, "invalid or expired ticket", http.StatusUnauthorized)
+		return false
+	}
+	authLimiter.Success(r.RemoteAddr)
+	return true
+}
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin:      checkOrigin,
@@ -130,8 +160,7 @@ func RegisterWS(mux *http.ServeMux, _ string, _ *scarlix_mode.Mode, _ *profiles.
 		// can Reserve=true; all others see false because the entry is gone.
 		// v18.7.6 P0: Ticket is now consumed — no Release-on-failure path (was: ReleaseWSTicket
 		// re-added with fresh 30s TTL → attacker-renewable lifetime).
-		if !api.ReserveWSTicket(ticket) {
-			http.Error(w, "invalid or expired ticket", http.StatusUnauthorized)
+		if !checkTicket(w, r, ticket) {
 			return
 		}
 

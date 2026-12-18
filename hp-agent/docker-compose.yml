@@ -61,6 +61,14 @@ services:
     image: coollabsio/coolify:4.3.1@sha256:c054910edd0b4f56de17bacfbe2a501e06ccdfdb4df2e284ca09d49916c7cf32
     container_name: coolify
     restart: unless-stopped
+    # v21.0 (audit V2): Coolify mounts docker.sock — the :ro flag does
+    # NOT restrict the Docker API, so this container is root-equivalent
+    # on the host. It is now OPT-IN via the "coolify" profile (before,
+    # it started with every hp-agent stack bring-up):
+    #   docker compose --profile coolify up -d coolify
+    # Roadmap decision 12B replaces it with the own host-bridge deploy
+    # in v21.5; until then enable it only deliberately.
+    profiles: [coolify]
     ports:
       - "100.64.0.2:8000:8000"
     volumes:

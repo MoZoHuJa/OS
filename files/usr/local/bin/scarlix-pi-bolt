@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# scarlix-pi-bolt — launch Pi-Bolt with agent secrets scoped to this
+# process tree only (v21.0, audit V3).
+#
+# Before v21.0 install.sh sourced ~/.config/scarlix/agent.env from
+# .bashrc/.zshrc/fish, so EVERY user process inherited the ScarliHQ
+# admin token and the LiteLLM master key. Now the tokens are loaded
+# here, for the agent process and its children only.
+set -euo pipefail
+AGENT_ENV="${SCARLIX_AGENT_ENV:-$HOME/.config/scarlix/agent.env}"
+if [ -f "$AGENT_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$AGENT_ENV"
+else
+  echo "scarlix-pi-bolt: $AGENT_ENV not found — starting without agent secrets" >&2
+fi
+exec pi-bolt "$@"

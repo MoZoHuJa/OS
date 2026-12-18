@@ -131,6 +131,26 @@ func (t *TokenIndex) Profiles() []string {
 	return names
 }
 
+// MinTokenLength is the recommended minimum Bearer token length
+// (v21.0, audit V4). Phase 1 warns below it; a later release refuses.
+const MinTokenLength = 32
+
+// WeakProfiles returns the names of profiles whose token is shorter
+// than MinTokenLength (names only — never token values), for the
+// startup warning.
+func (t *TokenIndex) WeakProfiles() []string {
+	if t == nil {
+		return nil
+	}
+	var weak []string
+	for _, e := range t.entries {
+		if len(e.token) < MinTokenLength {
+			weak = append(weak, e.profile)
+		}
+	}
+	return weak
+}
+
 // Resolve maps a presented token to its profile identity. The scan is
 // constant-time per entry; a miss returns ok=false.
 func (t *TokenIndex) Resolve(token string) (string, bool) {

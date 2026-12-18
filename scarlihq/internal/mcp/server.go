@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/profiles"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/scarlix_mode"
@@ -36,6 +37,9 @@ type Server struct {
 	// independent optional checks. Nil until the household token + profile
 	// manager exist (the legacy token-only behavior stands then).
 	authz *profiles.Authenticator
+	// v21.0 (audit V4): the SAME failed-auth limiter instance as REST
+	// and WS — alternating surfaces must not double the budget.
+	authLimiter *authlimit.Limiter
 }
 
 // NewServer creates a new JSON-RPC server.
@@ -59,6 +63,12 @@ func (s *Server) ConfigureProfileAuthz(index *profiles.TokenIndex) error {
 		return fmt.Errorf("mcp: the household token is not configured — per-profile auth cannot bind to it")
 	}
 	return s.authz.SetTokenIndex(index)
+}
+
+// ConfigureAuthLimiter wires the shared failed-auth rate limiter
+// (v21.0, audit V4); nil disables limiting.
+func (s *Server) ConfigureAuthLimiter(l *authlimit.Limiter) {
+	s.authLimiter = l
 }
 
 // JSON-RPC 2.0 types
@@ -112,6 +122,14 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 			writeRPCError(w, http.StatusUnauthorized, nil, -32001, "invalid or missing token (use Authorization: Bearer)")
 			return
 		}
+		if token == "" {
+			writeRPCError(w, http.StatusUnauthorized, nil, -32001, "invalid or missing token (use Authorization: Bearer)")
+			return
+		}
+		if ok, retry := s.authLimiter.Allow(r.RemoteAddr); !ok {
+			authlimit.Reject(w, retry)
+			return
+		}
 		// v19.6.7 (KPK-19.6.6-P1-01): the token RESOLVES to an identity-bound
 		// principal (per-profile index first — constant-time per entry; the
 		// household token = the ADMIN identity) which rides the request
@@ -121,17 +139,21 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 			// No authenticator (no profile manager): the legacy constant-time
 			// household-token check stands on its own.
 			if subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) != 1 {
+				s.authLimiter.Fail(r.RemoteAddr)
 				writeRPCError(w, http.StatusUnauthorized, nil, -32001, "invalid or missing token")
 				return
 			}
+			s.authLimiter.Success(r.RemoteAddr)
 			next(w, r)
 			return
 		}
 		principal := s.authz.ResolveToken(token)
 		if principal == nil {
+			s.authLimiter.Fail(r.RemoteAddr)
 			writeRPCError(w, http.StatusUnauthorized, nil, -32001, "invalid or missing token")
 			return
 		}
+		s.authLimiter.Success(r.RemoteAddr)
 		next(w, r.WithContext(profiles.WithPrincipal(r.Context(), principal)))
 	}
 }

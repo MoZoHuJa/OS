@@ -47,6 +47,12 @@ services:
       - /etc/scarlix:/etc/scarlix:ro
     environment:
       - SCARLIHQ_PORT=8090
+      # v21.0 (audit V4): the binary defaults to loopback; inside the
+      # container it must bind all interfaces or Docker DNAT (host
+      # 127.0.0.1:8090 -> container IP) and scarlix-net peers (Caddy,
+      # Hermes) cannot reach it. Host exposure stays loopback-only
+      # via the ports mapping above — do not widen that mapping.
+      - SCARLIHQ_BIND=0.0.0.0
       - SCARLIHQ_TOKEN=${SCARLIHQ_TOKEN}
       - TZ=Europe/Bratislava
       # v19.6.7 (KPK-19.6.6-P1-01): PER-PROFILE AUTHENTICATION — the file

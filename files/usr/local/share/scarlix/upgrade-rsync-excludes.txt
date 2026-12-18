@@ -1,0 +1,20 @@
+# v21.0 (audit V1): runtime data that upgrade sync must NEVER delete
+# or overwrite. install.sh passes this file to rsync --exclude-from;
+# tests/test_upgrade_sync.sh exercises the same file. Patterns without
+# a slash match at any depth inside a stack.
+# Bind-mount data/config dirs from the compose stacks:
+data/
+config/
+storage/
+ftw-models/
+models/
+# Local secrets and databases that may live inside a stack tree:
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+# Caches / logs are runtime state, not shipped code:
+cache/
+logs/
+*.log

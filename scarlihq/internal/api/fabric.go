@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/MoZoHuJa/OS/scarlihq/internal/admission"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/nodeidentity"
@@ -378,8 +379,20 @@ func (h *Handler) authNode(scope nodeidentity.NodeScope, mutating bool, next htt
 		}
 		nodeID := strings.TrimSpace(r.Header.Get("X-Scarlix-Node-ID"))
 		token := fabricBearerToken(r)
+		// v21.0 (audit V4): failed node-credential attempts share the
+		// ScarliHQ auth rate limiter. A missing credential is not
+		// counted; a presented-but-invalid one is.
+		if token != "" {
+			if ok, retry := h.authLimiter.Allow(r.RemoteAddr); !ok {
+				authlimit.Reject(w, retry)
+				return
+			}
+		}
 		identity, err := h.fabricNodes.Authenticate(nodeID, token)
 		if err != nil {
+			if token != "" && errors.Is(err, nodeidentity.ErrAuthentication) {
+				h.authLimiter.Fail(r.RemoteAddr)
+			}
 			code := "IDENTITY_REQUIRED"
 			if errors.Is(err, nodeidentity.ErrNodeQuarantined) {
 				code = "NODE_QUARANTINED"
@@ -387,6 +400,7 @@ func (h *Handler) authNode(scope nodeidentity.NodeScope, mutating bool, next htt
 			fabricWriteJSON(w, http.StatusUnauthorized, map[string]interface{}{"error": map[string]string{"code": code, "message": err.Error()}})
 			return
 		}
+		h.authLimiter.Success(r.RemoteAddr)
 		if !identity.HasScope(scope) {
 			fabricWriteJSON(w, http.StatusForbidden, map[string]interface{}{"error": map[string]string{"code": "POLICY_DENIED", "message": fmt.Sprintf("node %s lacks scope %s", nodeID, scope)}})
 			return
@@ -468,11 +482,24 @@ func (h *Handler) fabricAgentEnroll(w http.ResponseWriter, r *http.Request) {
 	if !fabricDecodeBody(w, r, &req) {
 		return
 	}
+	// v21.0 (audit V4): invite-secret guessing shares the auth rate
+	// limiter. Only a presented-but-invalid secret counts (not an
+	// expired invite or a conflict).
+	if req.InviteSecret != "" {
+		if ok, retry := h.authLimiter.Allow(r.RemoteAddr); !ok {
+			authlimit.Reject(w, retry)
+			return
+		}
+	}
 	cred, err := h.fabricNodes.Enroll(req.NodeID, req.InviteSecret, req.Nonce)
 	if err != nil {
+		if req.InviteSecret != "" && errors.Is(err, nodeidentity.ErrAuthentication) {
+			h.authLimiter.Fail(r.RemoteAddr)
+		}
 		fabricWriteRegistryError(w, err)
 		return
 	}
+	h.authLimiter.Success(r.RemoteAddr)
 	writeJSON(w, map[string]interface{}{
 		"node_id":   cred.NodeID,
 		"secret":    cred.Secret,

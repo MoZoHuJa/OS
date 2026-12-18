@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 )
 
@@ -61,6 +62,9 @@ type Server struct {
 	snapshots SnapshotProvider
 	cpSecret  string
 	clock     Clock
+	// v21.0 (audit V4): failed-credential rate limiter (own instance:
+	// the agent is a separate process from ScarliHQ).
+	authLimiter *authlimit.Limiter
 }
 
 // NewServer wires the agent's HTTP boundary. cpSecret is the control-
@@ -81,11 +85,12 @@ func NewServer(nodeID, cpSecret string, service *AgentService, snapshots Snapsho
 		clock = SystemClock{}
 	}
 	return &Server{
-		nodeID:    nodeID,
-		service:   service,
-		snapshots: snapshots,
-		cpSecret:  cpSecret,
-		clock:     clock,
+		nodeID:      nodeID,
+		service:     service,
+		snapshots:   snapshots,
+		cpSecret:    cpSecret,
+		clock:       clock,
+		authLimiter: authlimit.New(),
 	}, nil
 }
 
@@ -107,10 +112,20 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) requireCP(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := bearerToken(r)
+		if token != "" {
+			if ok, retry := s.authLimiter.Allow(r.RemoteAddr); !ok {
+				authlimit.Reject(w, retry)
+				return
+			}
+		}
 		if token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.cpSecret)) != 1 {
+			if token != "" {
+				s.authLimiter.Fail(r.RemoteAddr)
+			}
 			writeError(w, http.StatusUnauthorized, CodeUnauthenticated, "the control-plane credential is required")
 			return
 		}
+		s.authLimiter.Success(r.RemoteAddr)
 		next(w, r)
 	}
 }

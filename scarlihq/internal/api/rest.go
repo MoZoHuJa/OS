@@ -15,6 +15,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/agentfabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/agentkernel"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/airt"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/gaming"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
@@ -213,6 +214,11 @@ type Handler struct {
 	// index + the household admin token); every policy-aware boundary
 	// decides through the ONE profiles.Authenticator.Authorize.
 	authz *profiles.Authenticator
+	// v21.0 (audit V4): shared failed-auth rate limiter — nil until
+	// ConfigureAuthLimiter is called (main wires ONE instance into
+	// REST, MCP and WS so surfaces cannot be alternated to double
+	// the guessing budget).
+	authLimiter *authlimit.Limiter
 	// v19.6.7 (KPK-19.6.6-P2-02): the enforced monthly token budget
 	// ledger — nil (informational budgets) until ConfigureBudgetLedger
 	// is called; when set, /api/ai/chat reserves before forwarding and
@@ -274,6 +280,13 @@ func NewHandler(g *guard.Guard, m *scarlix_mode.Mode, p *profiles.Manager, authT
 		// behavior — never an unauthenticated open surface.
 	}
 	return h
+}
+
+// ConfigureAuthLimiter wires the shared failed-auth rate limiter
+// (v21.0, audit V4). Nil is accepted and disables limiting (tests
+// that do not exercise it); main always wires a real instance.
+func (h *Handler) ConfigureAuthLimiter(l *authlimit.Limiter) {
+	h.authLimiter = l
 }
 
 // RegisterRoutes registers all REST API routes (all behind auth middleware).
@@ -472,24 +485,42 @@ func (h *Handler) authGate(next http.HandlerFunc, requireAdmin bool) http.Handle
 		if strings.HasPrefix(token, "Bearer ") {
 			token = strings.TrimPrefix(token, "Bearer ")
 		} else {
+			// Missing/malformed header is NOT counted by the rate
+			// limiter: health pollers treat 401 as "alive".
 			writeJSONError(w, http.StatusUnauthorized, "invalid or missing token (use Authorization: Bearer)")
+			return
+		}
+		if token == "" {
+			writeJSONError(w, http.StatusUnauthorized, "invalid or missing token (use Authorization: Bearer)")
+			return
+		}
+		// v21.0 (audit V4): block BEFORE comparing, so a correct guess
+		// during the block window does not pass.
+		if ok, retry := h.authLimiter.Allow(r.RemoteAddr); !ok {
+			authlimit.Reject(w, retry)
 			return
 		}
 		if h.authz == nil {
 			// No authenticator (no profile manager): the legacy constant-time
 			// household-token check stands on its own.
 			if subtle.ConstantTimeCompare([]byte(token), []byte(h.authToken)) != 1 {
+				h.authLimiter.Fail(r.RemoteAddr)
 				writeJSONError(w, http.StatusUnauthorized, "invalid or missing token")
 				return
 			}
+			h.authLimiter.Success(r.RemoteAddr)
 			next(w, r)
 			return
 		}
 		principal := h.authz.ResolveToken(token)
 		if principal == nil {
+			h.authLimiter.Fail(r.RemoteAddr)
 			writeJSONError(w, http.StatusUnauthorized, "invalid or missing token")
 			return
 		}
+		// Authenticated (even if the admin gate below refuses 403):
+		// clear the failure bucket.
+		h.authLimiter.Success(r.RemoteAddr)
 		if requireAdmin && !principal.IsAdmin {
 			writeJSONError(w, http.StatusForbidden, "this surface requires the household (admin) token — a per-profile family token is refused here (KPK-19.6.6-P1-01)")
 			return

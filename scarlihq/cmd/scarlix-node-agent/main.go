@@ -69,6 +69,9 @@ func main() {
 		log.Fatalf("scarlix-node-agent: server rejected: %v", err)
 	}
 
+	if strings.HasPrefix(*listen, ":") || strings.HasPrefix(*listen, "0.0.0.0:") || strings.HasPrefix(*listen, "[::]:") {
+		log.Printf("WARNING: --listen %s binds ALL interfaces over plain HTTP — prefer the tailnet interface address (e.g. --listen 100.x.y.z:8420); the credential is the authorization, the transport must be WireGuard/Tailscale or loopback", *listen)
+	}
 	httpServer := &http.Server{
 		Addr:              *listen,
 		Handler:           server.Handler(),
@@ -114,6 +117,11 @@ func loadCredential(path string) (string, error) {
 	secret := strings.TrimSpace(string(data))
 	if secret == "" {
 		return "", errConfig("the credential file is empty")
+	}
+	// v21.0 (audit V4), phase 1: warn on a short credential, do not
+	// refuse yet (a hard minimum lands in a later release).
+	if len(secret) < 32 {
+		log.Printf("WARNING: control-plane credential is only %d characters — use at least 32 (openssl rand -hex 32); a future release will refuse short credentials", len(secret))
 	}
 	return secret, nil
 }
