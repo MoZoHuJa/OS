@@ -66,6 +66,7 @@ jobs:
         run: |
           SCARLIX_REPO="$GITHUB_WORKSPACE" bash files/usr/local/bin/scarlix-smoke-test.sh
       - name: Deterministic registry-classification + inventory tests (KPK-02/KPK-04)
+        if: always()  # v21.0: a smoke failure must not hide the other suites
         run: |
           bash tests/test_registry_classification.sh
       # v20.0.1: the other two shell suites were not wired into CI at all
@@ -73,11 +74,14 @@ jobs:
       # could regress silently. Both are deterministic and network-free;
       # media-tools needs ffmpeg for its real-conversion assertions.
       - name: Dependency inventory drift test
+        if: always()  # v21.0: a smoke failure must not hide the other suites
         run: |
           bash tests/test_dependency_inventory.sh
       - name: Install ffmpeg for media-tools test
+        if: always()  # v21.0: a smoke failure must not hide the other suites
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Media-tools hardening test
+        if: always()  # v21.0: a smoke failure must not hide the other suites
         run: |
           bash tests/test_media_tools.sh
 

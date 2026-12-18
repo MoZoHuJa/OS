@@ -310,6 +310,23 @@ check_04_systemd() {
         | grep -vE 'executable|chmod|Empty|cached' \
         | grep -vE '^/(usr/)?lib/systemd/system/.*: Support for option .* has been removed and it is ignored' \
         || true)
+    # v21.0: verify also loads units the repo units reference (and their
+    # dependencies). Diagnostics about units that are NOT shipped in this
+    # repo (e.g. a stripped dev image's apt-daily.timer / motd-news.timer
+    # without a [Timer] value) are environment noise, not repo defects —
+    # the same principle as the deprecation filter above. Only lines
+    # naming a repo unit (or no unit at all) can fail the check.
+    local repo_units=" " line unit_name kept=""
+    for u in "${units[@]}"; do repo_units+="$(basename "$u") "; done
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && continue
+        if [[ "$line" =~ ^([A-Za-z0-9_.@-]+\.(service|timer|socket|target|mount|path)):\  ]]; then
+            unit_name="${BASH_REMATCH[1]}"
+            [[ "$repo_units" == *" $unit_name "* ]] || continue
+        fi
+        kept+="$line"$'\n'
+    done <<< "$filtered"
+    filtered="${kept%$'\n'}"
     if [[ -z "$filtered" ]]; then
         pass "systemd-analyze verify clean on ${#units[@]} unit file(s)"
     else
@@ -2298,12 +2315,18 @@ check_28_ai_runtime_foundation() {
     # v19.7.1 and v19.7.2 historical surfaces must ALSO stay (the
     # changelog rows + the What's New sections are the releases'
     # permanent record).
-    if ! grep -q 'ScarLiXoS v20.0.0 · Obsidian Lattice' "$readme" || ! grep -q 'version-v20.0.0-B36B00' "$readme"; then
-        fail "README banner/h1/badge must say v20.0.0"
+    # v21.0: the CURRENT-release surface derives from the VERSION file
+    # instead of a hardcoded release number — the v20.0.1 maintenance bump
+    # updated README but not this check, which turned CI red on main.
+    # Historical assertions (v20.0.0 changelog row below) stay hardcoded.
+    local cur_ver
+    cur_ver=$(tr -d '[:space:]' < "$REPO_DIR/VERSION")
+    if ! grep -q "ScarLiXoS v${cur_ver} · Obsidian Lattice" "$readme" || ! grep -q "version-v${cur_ver}-B36B00" "$readme"; then
+        fail "README banner/h1/badge must say v${cur_ver} (the VERSION file)"
         return
     fi
-    if ! grep -q 'Version:\*\* v20.0.0 (Unified Production Control Plane' "$readme"; then
-        fail "README version line must say v20.0.0 (Unified Production Control Plane — Phase 6)"
+    if ! grep -q "Version:\*\* v${cur_ver} (Unified Production Control Plane" "$readme"; then
+        fail "README version line must say v${cur_ver} (Unified Production Control Plane — Phase 6)"
         return
     fi
     if ! grep -q "\\*\\*v20.0.0\\*\\*" "$readme" || ! grep -q "What's New in v20.0.0" "$readme"; then
@@ -2346,8 +2369,11 @@ check_28_ai_runtime_foundation() {
         fail "README must carry the 'Universal AI Runtime foundation (CF-1) | TESTED (v19.6.0)' roadmap row"
         return
     fi
-    if ! grep -q 'One-command install — v19.6.8 Compute Fabric Phase 0 (lifecycle vocabulary, canonical architecture)' "$readme"; then
-        fail "README install header must be refreshed to v19.6.8 (the current-release surface — it drifted at v19.4.6 once)"
+    # v21.0: install header/paragraph track the VERSION file (was literal
+    # v19.6.8 — stale since v19.7.0, masked by earlier failures in this
+    # check; the drift guard's intent is preserved, the literal is not).
+    if ! grep -q "One-command install — v${cur_ver}" "$readme"; then
+        fail "README install header must be refreshed to v${cur_ver} (the current-release surface — it drifted at v19.4.6 once)"
         return
     fi
     # v19.6.3 (KPK-19.6.1-P2-01, the audit finding): the install PARAGRAPH
@@ -2355,8 +2381,8 @@ check_28_ai_runtime_foundation() {
     # one-liner still saying 'clones the current v19.6.0 mainline' at a
     # 19.6.1+ tag. The header alone is not enough; the drift guard is
     # literal and moves with every release.
-    if ! grep -q 'current v19.6.8 mainline' "$readme"; then
-        fail "README install paragraph must say 'clones the current v19.6.8 mainline' (KPK-19.6.1-P2-01: the one-liner drifts when the header is bumped but the paragraph is not)"
+    if ! grep -q "current v${cur_ver} mainline" "$readme"; then
+        fail "README install paragraph must say 'clones the current v${cur_ver} mainline' (KPK-19.6.1-P2-01: the one-liner drifts when the header is bumped but the paragraph is not)"
         return
     fi
     if ! grep -q "\\*\\*v19.6.4\\*\\*" "$readme" || ! grep -q "What's New in v19.6.4" "$readme"; then
@@ -4294,13 +4320,19 @@ check_37_unified_inventory_v2() {
     # --- The version bump + the release documentation (v19.9.0 evolution:
     # the current-release guard moved with the release — the v19.7.0
     # record assertions below stay as history).
-    if [[ "$(cat "$version_file" | tr -d '[:space:]')" != "20.0.0" ]]; then
-        fail "VERSION must be 20.0.0"
+    # v21.0: derive the current version from the VERSION file (was a
+    # hardcoded "20.0.0" — the v20.0.1 bump missed install.sh, rest.go
+    # and this check, so CI went red on main). The five-place bump
+    # discipline is preserved: every place must carry the CURRENT version.
+    local cur_ver
+    cur_ver=$(tr -d '[:space:]' < "$version_file")
+    if [[ ! "$cur_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        fail "VERSION must be a semver (got '$cur_ver')"
         return
     fi
     for f in "$REPO_DIR/install.sh" "$REPO_DIR/scarlihq/Dockerfile" "$REPO_DIR/scarlihq/cmd/scarlihq/main.go" "$api_rest"; do
-        if ! grep -q '20\.0\.0' "$f"; then
-            fail "version fallback missing in $f (the five-place bump discipline)"
+        if ! grep -qF "$cur_ver" "$f"; then
+            fail "version $cur_ver missing in $f (the five-place bump discipline)"
             return
         fi
     done

@@ -19,7 +19,7 @@ set -euo pipefail
 # Or run the one-line command documented in README.md.
 # ============================================================================
 
-VERSION="20.0.0"
+VERSION="20.0.1"
 LOG_DIR="/var/log/scarlix"
 LOG_FILE="$LOG_DIR/install.log"
 CHECKPOINT_DIR="/var/lib/scarlix"
