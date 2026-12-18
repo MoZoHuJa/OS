@@ -62,6 +62,17 @@ func (h *Handler) ConfigureBudgetLedger(ledger *profiles.BudgetLedger) error {
 	return nil
 }
 
+// Authenticator exposes the ONE shared authenticator so sibling
+// surfaces (the v21.2 gateway) resolve per-profile keys through the
+// same identity system instead of growing a second one. Nil when no
+// household token is configured.
+func (h *Handler) Authenticator() *profiles.Authenticator { return h.authz }
+
+// BudgetLedger exposes the enforced budget ledger (nil when not
+// configured) so the gateway shares ONE ledger instance with
+// /api/ai/chat — two instances over one file would race.
+func (h *Handler) BudgetLedger() *profiles.BudgetLedger { return h.budget }
+
 // nowUTC is the single clock read for budget accounting (the monthly
 // window is a UTC calendar-month key, explicitly).
 func nowUTC() time.Time { return time.Now().UTC() }
