@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/MoZoHuJa/OS/scarlihq/internal/agentfabric"
-	"github.com/MoZoHuJa/OS/scarlihq/internal/api"
 	"github.com/gorilla/websocket"
 )
 
@@ -57,8 +56,7 @@ func RegisterBarWS(mux *http.ServeMux, bus *agentfabric.FabricBus) {
 		}
 		// Atomic reservation — delete BEFORE Upgrade (the /ws discipline;
 		// single-use, consumed on failure, never re-added).
-		if !api.ReserveWSTicket(ticket) {
-			http.Error(w, "invalid or expired ticket", http.StatusUnauthorized)
+		if !checkTicket(w, r, ticket) {
 			return
 		}
 
