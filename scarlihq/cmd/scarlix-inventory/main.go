@@ -19,6 +19,7 @@
 // and the EXPLICIT, bounded storage benchmark:
 //
 //	scarlix-inventory --v2              # the full InventorySnapshotV2 + freshness
+//	scarlix-inventory --host-snapshot <path>  # publish the host-bridge transport file (v21.0)
 //	scarlix-inventory --v2-storage      # the storage + host section + freshness
 //	scarlix-inventory --v2-models       # the model execution views + freshness
 //	scarlix-inventory --storage-benchmark <dir> --duration 5s --size 256MiB
@@ -78,6 +79,7 @@ func main() {
 	v2ModelsFlag := flag.Bool("v2-models", false, "print the model execution views + freshness")
 	benchTarget := flag.String("storage-benchmark", "", "run the OPT-IN bounded sequential-read benchmark on this directory (operator diagnostic; writes+removes one temp file)")
 	benchDuration := flag.Duration("duration", 0, "benchmark read window (required with --storage-benchmark; 1s..30s)")
+	hostSnapshot := flag.String("host-snapshot", "", "publish the v21.0 host-bridge inventory transport file at <path> (atomic; run host-side by the scarlix-host-bridge timer)")
 	benchSize := flag.Int64("size", 0, "benchmark temp file size in bytes (required with --storage-benchmark; 32MiB..1GiB)")
 	benchBlock := flag.Int("block", 0, "benchmark read block size in bytes (optional with --storage-benchmark; 4KiB..8MiB; default 1MiB)")
 	flag.Parse()
@@ -188,6 +190,21 @@ func main() {
 		}
 		fmt.Fprintf(os.Stderr, "scarlix-inventory: benchmark detail: %s\n", res.Detail)
 		payload = res
+	case *hostSnapshot != "":
+		// v21.0 host inventory producer: build ON THE HOST (local
+		// collectors — never the transport file, that would be
+		// reading our own output) and publish atomically for the
+		// container consumer (SCARLIHQ_HOST_INVENTORY).
+		snap, snapErr := inventory.BuildSnapshotV2Local()
+		if snapErr != nil {
+			fmt.Fprintf(os.Stderr, "scarlix-inventory: host snapshot unavailable: %v\n", snapErr)
+			os.Exit(1)
+		}
+		if err := inventory.WriteHostSnapshot(*hostSnapshot, snap, "scarlix-inventory"); err != nil {
+			fmt.Fprintf(os.Stderr, "scarlix-inventory: %v\n", err)
+			os.Exit(1)
+		}
+		payload = map[string]interface{}{"host_snapshot": *hostSnapshot, "snapshot_id": snap.SnapshotID}
 	case *v2Flag:
 		snap, snapErr := inventory.BuildSnapshotV2()
 		if snapErr != nil {
