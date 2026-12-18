@@ -13,7 +13,9 @@ check "install.sh uses --exclude-from" "grep -q 'exclude-from=\"\$RSYNC_EXCLUDES
 check "install.sh takes pre-upgrade backup" "grep -q 'pre-upgrade-' '$REPO_DIR/install.sh'"
 check "install.sh has no rm -rf stack fallback" "! grep -q 'rm -rf \"/opt/scarlix/\$dir\"' '$REPO_DIR/install.sh'"
 check "agent.env not sourced by default (V3)" "grep -q 'SCARLIX_AGENT_ENV_SHELL' '$REPO_DIR/install.sh'"
-check "scarlix-pi-bolt wrapper exists" "[ -x '$REPO_DIR/files/usr/local/bin/scarlix-pi-bolt' ]"
+# -f, not -x: the file lands in git as 100644 via the contents API;
+# install.sh chmods it 755 when copying to the target.
+check "scarlix-pi-bolt wrapper exists" "[ -f '$REPO_DIR/files/usr/local/bin/scarlix-pi-bolt' ]"
 
 if command -v rsync >/dev/null 2>&1; then
   TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
