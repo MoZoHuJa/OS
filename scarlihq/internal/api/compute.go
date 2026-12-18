@@ -9,8 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MoZoHuJa/OS/scarlihq/internal/admission"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/workload"
 )
+
+// ComputeLifecycleTimeout bounds one start/stop operation (v21.0,
+// audit V5): the host bridge allows 5m readiness + 6m client/server
+// timeouts, so the API context must exceed them — the old 45s
+// systematically failed slow model starts into CLEANUP_REQUIRED.
+// Handlers also extend the per-request write deadline past it
+// (http.ResponseController, the airuntime KPK-02 pattern); the
+// server-wide 30s WriteTimeout default stays for every other surface.
+const ComputeLifecycleTimeout = 6*time.Minute + 30*time.Second
 
 // ConfigureCompute enables authenticated lifecycle endpoints. The principal is
 // server configuration, never a caller-supplied field. Since the current dashboard
@@ -22,6 +33,13 @@ func (h *Handler) ConfigureCompute(manager *workload.Manager, principal string) 
 	h.computeManager = manager
 	h.computePrincipal = strings.TrimSpace(principal)
 	return nil
+}
+
+// ConfigureLifecycle attaches the joined lifecycle orchestrator
+// (v21.0 intake + release driving). Nil = intake answers 503 and
+// start/stop keep the direct workload path.
+func (h *Handler) ConfigureLifecycle(o *lifecycle.Orchestrator) {
+	h.lifecycle = o
 }
 
 type computeAllocationRequest struct {
@@ -66,14 +84,20 @@ func (h *Handler) computeLifecycle(w http.ResponseWriter, r *http.Request, start
 		writeJSONError(w, http.StatusBadRequest, "request must contain exactly one JSON object")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(ComputeLifecycleTimeout + 30*time.Second))
+	ctx, cancel := context.WithTimeout(r.Context(), ComputeLifecycleTimeout)
 	defer cancel()
 
 	var result workload.Result
 	var err error
-	if start {
+	switch {
+	case h.lifecycle != nil && start:
+		result, err = h.lifecycle.Start(ctx, request.AllocationID)
+	case h.lifecycle != nil:
+		result, err = h.lifecycle.Stop(ctx, request.AllocationID)
+	case start:
 		result, err = h.computeManager.Start(ctx, request.AllocationID, h.computePrincipal)
-	} else {
+	default:
 		result, err = h.computeManager.Stop(ctx, request.AllocationID, h.computePrincipal)
 	}
 	if err != nil {
@@ -91,12 +115,59 @@ func (h *Handler) computeLifecycle(w http.ResponseWriter, r *http.Request, start
 	}
 	status := "running"
 	if !start {
-		// Cleanup is verified here, but the reservation bundle is not released.
-		// Keep the allocation RELEASING until trusted reservation reconciliation completes.
-		status = "cleanup_verified_reservation_pending"
+		// Cleanup is verified here. With the joined lifecycle the
+		// bundle release is already requested (or completed for a
+		// bundle-less allocation); RELEASED still requires the
+		// governor's cleanup confirmation.
+		if result.State == "RELEASED" {
+			status = "released"
+		} else {
+			status = "cleanup_verified_reservation_pending"
+		}
 	}
 	writeJSON(w, computeAllocationResponse{
 		Status: status, AllocationID: result.AllocationID,
 		State: string(result.State), WorkloadRef: result.WorkloadRef, Owned: result.WorkloadOwned,
+	})
+}
+
+// computeIntake is the joined intake (v21.0, audit V6): admission ->
+// allocation -> reservation bundle in one admin act. The body is the
+// admission request plus optional task_type/priority. A refusal is
+// data (200 + decision.allowed=false), like the admission surface.
+func (h *Handler) computeIntake(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "use POST")
+		return
+	}
+	if h.lifecycle == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "joined compute intake is disabled (requires compute + admission + reservation wiring)")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var body struct {
+		Admission admission.AdmissionRequest `json:"admission"`
+		TaskType  string                     `json:"task_type,omitempty"`
+		Priority  string                     `json:"priority,omitempty"`
+	}
+	if err := decoder.Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "intake request malformed: "+err.Error())
+		return
+	}
+	result, err := h.lifecycle.Intake(lifecycle.IntakeRequest{
+		Admission: body.Admission, TaskType: body.TaskType, Priority: body.Priority,
+	})
+	if err != nil {
+		writeJSONStatus(w, http.StatusConflict, map[string]interface{}{
+			"status": "error", "message": err.Error(), "decision": result.Decision,
+			"allocation_id": result.AllocationID,
+		})
+		return
+	}
+	writeJSON(w, map[string]interface{}{
+		"decision": result.Decision, "allocation_id": result.AllocationID,
+		"state": string(result.State), "replayed": result.Replayed,
 	})
 }
