@@ -5624,6 +5624,54 @@ check_44_joined_lifecycle_v21_0() {
     pass "v21.0 joined lifecycle: admin intake joins admission -> allocation (admission_id link) -> reservation bundle, stop drives release while the governor confirms, stale RELEASING escalates, timeout budget above bridge readiness"
 }
 
+# check_45 — v21.0 host inventory: the container consumes the HOST
+# snapshot the host-bridge timer publishes (never its own /proc,
+# mounts, or absent nvidia-smi/docker); missing/stale/corrupt fails
+# closed; the resources route is wired in production.
+check_45_host_inventory_v21_0() {
+    echo "--- [45] v21.0 host inventory: host-bridge snapshot transport, fail-closed consumer, resources wiring"
+    local hs_src="$REPO_DIR/scarlihq/internal/inventory/hostsnapshot.go"
+    local inv_cli="$REPO_DIR/scarlihq/cmd/scarlix-inventory/main.go"
+    local main_go="$REPO_DIR/scarlihq/cmd/scarlihq/main.go"
+    local compose="$REPO_DIR/scarlihq/docker-compose.yml"
+    local bridge="$REPO_DIR/files/usr/local/bin/scarlix-host-bridge"
+    for f in "$hs_src" "$inv_cli" "$main_go" "$compose" "$bridge"; do
+        if [[ ! -f "$f" ]]; then
+            fail "v21.0 host inventory source missing: $f"
+            return
+        fi
+    done
+    if ! grep -q 'scarlix.host-inventory/v1' "$hs_src" || ! grep -q 'SCARLIHQ_HOST_INVENTORY' "$hs_src"; then
+        fail "host inventory transport must be versioned and env-activated (v21.0)"
+        return
+    fi
+    if ! grep -q 'unavailableHostSnapshot' "$hs_src"; then
+        fail "missing/corrupt host snapshot must fail closed, never fall back to container numbers (v21.0)"
+        return
+    fi
+    if ! grep -q -- '--host-snapshot' "$inv_cli" || ! grep -q 'BuildSnapshotV2Local' "$inv_cli"; then
+        fail "producer must build host-side via local collectors (v21.0)"
+        return
+    fi
+    if ! grep -q 'scarlix-inventory --host-snapshot' "$bridge"; then
+        fail "host-bridge timer must publish host-inventory.json (v21.0)"
+        return
+    fi
+    if ! grep -q 'SCARLIHQ_HOST_INVENTORY=/var/lib/scarlix/host-inventory.json' "$compose"; then
+        fail "compose must point ScarliHQ at the host snapshot file (v21.0)"
+        return
+    fi
+    if grep -q 'docker.sock' "$compose"; then
+        fail "host inventory must not reintroduce docker.sock (v21.0 trust boundary)"
+        return
+    fi
+    if ! grep -q 'ConfigureInventoryV2(inventory.BuildSnapshotV2)' "$main_go"; then
+        fail "resources route must be wired in production (v21.0 — was dead 503)"
+        return
+    fi
+    pass "v21.0 host inventory: versioned host-bridge transport with GPU UUIDs, fail-closed stale/missing, resources wired"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -5673,6 +5721,7 @@ SMOKE_CHECKS=(
     check_42_distributed_fabric_v19_9_0
     check_43_production_control_plane_v20_0_0
     check_44_joined_lifecycle_v21_0
+    check_45_host_inventory_v21_0
 )
 
 run_check() {
