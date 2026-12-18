@@ -59,7 +59,7 @@
 > **Verified**: SGLang (GPU0, --disable-flashinfer) + vLLM (GPU1, TP=1, experimental) + BeeLlama (CPU) + Ollama (CPU tertiary fallback).
 > **LiteLLM Gateway** (v19.0.0+): unified OpenAI-compatible API on :4001. Uses a **simplified 3-tier fallback** (SGLang → Ollama → BeeLlama) for external clients — vLLM excluded because it's experimental (.experimental only). scarlix-mode's direct AI path keeps the full 4-tier including vLLM.
 
-**Version:** v20.0.0 (Unified Production Control Plane — Compute Fabric Phase 6 (roadmap §10): authenticated node enrollment/identity/rotation/quarantine, the observational fabric registry + reconciliation engine, the network-aware deterministic multi-node planner, the narrow typed node-agent boundary, and the control-plane admin/agent HTTP surfaces; node-tagged admission (the authenticated multi-node execution path closing the v19.9.0 residual), the PRODUCTION FabricLedgerViewProvider wiring (real reconciliation decisions), GET /api/compute/resources (the observed/estimated/reserved/allocatable/unknown/stale label contract — roadmap §10.2's DoD row as a machine-readable surface) + GET /api/controlplane (the §10.1 capability census with honest states), and the operator runbook with the single-node/multi-node/KPK-06 acceptance matrices (docs/OPERATOR_RUNBOOK_v20.0.0.md — §10.3); the single authoritative reservation ledger stands — the node tag is its routing key, never a second store (§9.5 by construction); Tailscale is transport, NEVER authorization (§9.2)) | **Branding:** Obsidian Lattice | **Base:** EndeavourOS (Arch) | **License:** MIT
+**Version:** v20.0.1 (Unified Production Control Plane — Compute Fabric Phase 6 (roadmap §10): authenticated node enrollment/identity/rotation/quarantine, the observational fabric registry + reconciliation engine, the network-aware deterministic multi-node planner, the narrow typed node-agent boundary, and the control-plane admin/agent HTTP surfaces; node-tagged admission (the authenticated multi-node execution path closing the v19.9.0 residual), the PRODUCTION FabricLedgerViewProvider wiring (real reconciliation decisions), GET /api/compute/resources (the observed/estimated/reserved/allocatable/unknown/stale label contract — roadmap §10.2's DoD row as a machine-readable surface) + GET /api/controlplane (the §10.1 capability census with honest states), and the operator runbook with the single-node/multi-node/KPK-06 acceptance matrices (docs/OPERATOR_RUNBOOK_v20.0.0.md — §10.3); the single authoritative reservation ledger stands — the node tag is its routing key, never a second store (§9.5 by construction); Tailscale is transport, NEVER authorization (§9.2)) | **Branding:** Obsidian Lattice | **Base:** EndeavourOS (Arch) | **License:** MIT
 
 ### 📑 Changelog Index (v19.6.x / v19.5.x / v19.4.x / v19.3.x / v19.2.x)
 
@@ -111,9 +111,9 @@ Chronological, newest first. Each entry links to its tag; entries with a dedicat
 
 ## 🚀 Install (NO ISO)
 
-### One-command install — v19.6.8 Compute Fabric Phase 0 (lifecycle vocabulary, canonical architecture)
+### One-command install — v20.0.1 (maintenance release on the v20.0.0 control plane)
 
-Run this on a **fresh EndeavourOS installation** from your normal user account. It clones the current v19.6.8 mainline and starts the installer; the installer requests sudo itself. Review the script first if you do not want to run the install immediately.
+Run this on a **fresh EndeavourOS installation** from your normal user account. It clones the current v20.0.1 mainline and starts the installer; the installer requests sudo itself. Review the script first if you do not want to run the install immediately.
 
 ```bash
 git clone --depth 1 --branch main https://github.com/MoZoHuJa/OS.git ~/scarlix-os && cd ~/scarlix-os && bash install.sh

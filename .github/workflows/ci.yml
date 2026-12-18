@@ -1,5 +1,12 @@
 name: CI
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main, 'v*', '19.2.10.*', '19.2.11.*', '19.2.12.*', '19.2.13.*', '19.2.14.*']
@@ -61,6 +68,18 @@ jobs:
       - name: Deterministic registry-classification + inventory tests (KPK-02/KPK-04)
         run: |
           bash tests/test_registry_classification.sh
+      # v20.0.1: the other two shell suites were not wired into CI at all
+      # (audit V9) — dependency-inventory drift and media-tools hardening
+      # could regress silently. Both are deterministic and network-free;
+      # media-tools needs ffmpeg for its real-conversion assertions.
+      - name: Dependency inventory drift test
+        run: |
+          bash tests/test_dependency_inventory.sh
+      - name: Install ffmpeg for media-tools test
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Media-tools hardening test
+        run: |
+          bash tests/test_media_tools.sh
 
   bash-syntax:
     runs-on: ubuntu-latest
@@ -305,6 +324,13 @@ jobs:
           # build it here so compile breaks fail fast (not only at install time).
           CGO_ENABLED=0 go build -o /tmp/scarlix-reservation ./cmd/scarlix-reservation
           echo "scarlix-reservation binary built successfully"
+          # v20.0.1: build the remaining 2 of 10 cmd binaries — the
+          # host-workload-bridge (P5.1) and node-agent (Phase 5) were only
+          # covered by vet/test, never by an explicit build step.
+          CGO_ENABLED=0 go build -o /tmp/scarlix-host-workload-bridge ./cmd/scarlix-host-workload-bridge
+          echo "scarlix-host-workload-bridge binary built successfully"
+          CGO_ENABLED=0 go build -o /tmp/scarlix-node-agent ./cmd/scarlix-node-agent
+          echo "scarlix-node-agent binary built successfully"
       - name: go test
         working-directory: scarlihq
         # v18.3 P1: removed `|| echo "(no tests yet)"` mask (was: hid test failures)
@@ -322,7 +348,7 @@ jobs:
 # (the fabric planner), api (the fabric HTTP surface).
       - name: Lifecycle, host bridge and fabric race tests
         working-directory: scarlihq
-        run: go test -race ./internal/allocation ./internal/inventory ./internal/reservation ./internal/workload ./internal/hostbridge ./internal/compute ./internal/nodeidentity ./internal/fabric ./internal/nodeagent ./internal/planner ./internal/api
+        run: go test -race ./internal/allocation ./internal/inventory ./internal/reservation ./internal/workload ./internal/hostbridge ./internal/compute ./internal/nodeidentity ./internal/fabric ./internal/nodeagent ./internal/planner ./internal/api ./internal/admission ./internal/agentfabric ./internal/agentkernel ./internal/profiles
 
   # v17.9.8 P2: Real ScarliHQ Docker build (catches Dockerfile + go.mod issues)
   # v17.9.9 P2: Added runtime smoke test (container starts + /api/health responds)
