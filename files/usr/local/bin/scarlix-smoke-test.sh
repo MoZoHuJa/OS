@@ -1473,9 +1473,16 @@ check_22_agent_kernel_compute() {
         fail "compute intake must use the bounded one-object decode discipline"
         return
     fi
-    # 45s bridge timeout parity with the direct lifecycle surface.
-    if ! grep -q "45\*time.Second" "$api_src" && ! grep -q "45 \\* time.Second" "$api_src"; then
-        fail "compute intake must keep the 45s bridge timeout (lifecycle parity)"
+    # v21.0 (audit V5): the bridge budget is ComputeLifecycleTimeout
+    # (6m30, above the bridge 5m readiness / 6m client timeouts) on
+    # every lifecycle surface — the old 45s systematically failed
+    # slow model starts. Parity via the shared constant.
+    if ! grep -q "ComputeLifecycleTimeout" "$api_src"; then
+        fail "compute intake must use the shared ComputeLifecycleTimeout budget (v21.0 V5)"
+        return
+    fi
+    if grep -q "45\*time.Second" "$api_src"; then
+        fail "compute intake must not regress to the 45s bridge timeout (v21.0 V5)"
         return
     fi
     # Honest compose note: intake needs BOTH the kernel AND the compute lifecycle.
@@ -5567,6 +5574,56 @@ check_43_production_control_plane_v20_0_0() {
     pass "v20.0.0 (Compute Fabric Phase 6 — the unified production control plane): node-tagged admission (the authenticated multi-node execution path: the per-node snapshot seam with the §4.1 guards under one lock, the NAMED refusal vocabulary surfaced verbatim, per-node capacity totals — two nodes may share a GPU UUID without colliding, the node_id idempotency binding, the ledger restart survival, the LOCAL path regression-pinned byte-identical), the PRODUCTION FabricLedgerViewProvider (the executions push computes REAL reconciliation decisions against the single authoritative ledger), GET /api/compute/resources (the §10.2 value-label contract: observed/estimated/reserved/allocatable/unknown/stale as a machine-readable surface — allocatable NULL on stale/unreachable/quarantined, never a guess; the KV counted exactly once; the honest zero without the gate), GET /api/controlplane (the §10.1 capability census with honest states — the node-tagged row flips only when the seam is attached, the runbook row stays documented), and the operator runbook with the acceptance matrices (single-node, multi-node, KPK-06) — 'LLM navrhuje, politika rozhoduje' — the surfaces expose, the operator decides"
 }
 
+
+# check_44 — v21.0 (audit V6): the joined compute lifecycle. Intake
+# joins admission -> allocation -> reservation bundle; the allocation
+# store is the lifecycle ledger linked by admission_id; stop drives
+# bundle release (governor confirms); stale RELEASING escalates.
+check_44_joined_lifecycle_v21_0() {
+    echo "--- [44] v21.0 joined compute lifecycle (audit V6): intake, one lifecycle ledger, release driving, stale-RELEASING escalation"
+    local lc_src="$REPO_DIR/scarlihq/internal/lifecycle/lifecycle.go"
+    local lc_test="$REPO_DIR/scarlihq/internal/lifecycle/lifecycle_test.go"
+    local alloc_record="$REPO_DIR/scarlihq/internal/allocation/record.go"
+    local api_compute="$REPO_DIR/scarlihq/internal/api/compute.go"
+    local api_rest="$REPO_DIR/scarlihq/internal/api/rest.go"
+    local main_go="$REPO_DIR/scarlihq/cmd/scarlihq/main.go"
+    for f in "$lc_src" "$lc_test" "$alloc_record" "$api_compute" "$api_rest" "$main_go"; do
+        if [[ ! -f "$f" ]]; then
+            fail "v21.0 joined lifecycle source missing: $f"
+            return
+        fi
+    done
+    if ! grep -q 'mux.HandleFunc("/api/compute/intake", h.authAdmin(h.computeIntake))' "$api_rest"; then
+        fail "joined intake route must be admin-gated (v21.0 V6)"
+        return
+    fi
+    if ! grep -q 'json:"admission_id,omitempty"' "$alloc_record"; then
+        fail "allocation ledger must link the admission hold via admission_id (v21.0 V6)"
+        return
+    fi
+    if ! grep -q "ReserveBundle" "$lc_src" || ! grep -q "RequestRelease" "$lc_src"; then
+        fail "lifecycle orchestrator must reserve and drive bundle release (v21.0 V6)"
+        return
+    fi
+    if grep -q "ConfirmRelease" "$lc_src"; then
+        fail "scarlihq must never confirm release itself — the governor reconciler identity does (v21.0 trust boundary)"
+        return
+    fi
+    if ! grep -q "CLEANUP_REQUIRED\|StateCleanupRequired" "$lc_src"; then
+        fail "stale RELEASING must escalate to CLEANUP_REQUIRED, never hang silently (v21.0 V6)"
+        return
+    fi
+    if ! grep -q "ComputeLifecycleTimeout = 6\*time.Minute" "$api_compute"; then
+        fail "lifecycle timeout must exceed the bridge readiness budget (v21.0 V5)"
+        return
+    fi
+    if ! grep -q "SCARLIHQ_RESERVATION_STORE" "$main_go"; then
+        fail "joined intake wiring must stay opt-in via SCARLIHQ_RESERVATION_STORE (v21.0)"
+        return
+    fi
+    pass "v21.0 joined lifecycle: admin intake joins admission -> allocation (admission_id link) -> reservation bundle, stop drives release while the governor confirms, stale RELEASING escalates, timeout budget above bridge readiness"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -5615,6 +5672,7 @@ SMOKE_CHECKS=(
     check_41_kpk_remediation_v19_8_1
     check_42_distributed_fabric_v19_9_0
     check_43_production_control_plane_v20_0_0
+    check_44_joined_lifecycle_v21_0
 )
 
 run_check() {

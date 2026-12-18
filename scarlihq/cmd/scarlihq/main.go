@@ -23,13 +23,17 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/compute"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/mcp"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/nodeidentity"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/planner"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/profiles"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/reservation"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/reservationops"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/scarlix_mode"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/webui"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/workload"
 )
 
 // Version is the ScarliHQ application version.
@@ -134,6 +138,9 @@ func main() {
 	webui.ConfigureAuthLimiter(authLimiter)
 	// Compute lifecycle is opt-in. The bearer token maps to one configured principal;
 	// do not enable this shared-token mode for multi-user deployments.
+	var computeStore *allocation.Store
+	var computeManager *workload.Manager
+	var computePrincipal, computeAllocationPath string
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_COMPUTE_ENABLED")), "true") {
 		socketPath := strings.TrimSpace(os.Getenv("SCARLIHQ_COMPUTE_SOCKET"))
 		allocationPath := strings.TrimSpace(os.Getenv("SCARLIHQ_ALLOCATION_STORE"))
@@ -142,10 +149,12 @@ func main() {
 			log.Fatal("compute lifecycle enabled but SCARLIHQ_COMPUTE_SOCKET, SCARLIHQ_ALLOCATION_STORE, or SCARLIHQ_COMPUTE_PRINCIPAL is missing")
 		}
 		store := allocation.NewStore(allocationPath)
+		computeStore, computeAllocationPath, computePrincipal = store, allocationPath, principal
 		runtime, err := compute.New(store, socketPath)
 		if err != nil {
 			log.Fatalf("compute lifecycle initialization failed: %v", err)
 		}
+		computeManager = runtime.Manager
 		if err := apiHandler.ConfigureCompute(runtime.Manager, principal); err != nil {
 			runtime.Close()
 			log.Fatalf("compute lifecycle configuration failed: %v", err)
@@ -186,6 +195,74 @@ func main() {
 		log.Printf("Admission gate enabled (ledger: %s; policy %s, stale-snapshot hard refusal at %s, lease TTL %s)", ledgerPath, admissionMgr.Policy().PolicyVersion, admissionMgr.Policy().MaxSnapshotAge, admissionMgr.Policy().LeaseTTL)
 	} else {
 		log.Printf("Admission gate disabled; set SCARLIHQ_ADMISSION_ENABLED=true + SCARLIHQ_ADMISSION_LEDGER=<path> to enable the Compute Fabric Phase 2 surface")
+	}
+
+	// v21.0 (audit V6): joined lifecycle intake — admission ->
+	// allocation -> reservation bundle -> start/stop -> release.
+	// Opt-in on top of compute+admission: needs the reservation store
+	// shared with the governor and the governor config (for the USER
+	// token of the compute principal + managed ports). ScarliHQ never
+	// uses the reconciler token: the governor confirms releases with
+	// host-side cleanup evidence. Without this wiring intake 503s
+	// and start/stop keep the direct workload path.
+	if computeManager != nil && admissionMgr != nil &&
+		strings.TrimSpace(os.Getenv("SCARLIHQ_RESERVATION_STORE")) != "" {
+		reservationPath := strings.TrimSpace(os.Getenv("SCARLIHQ_RESERVATION_STORE"))
+		configPath := strings.TrimSpace(os.Getenv("SCARLIHQ_RESERVATION_CONFIG"))
+		if configPath == "" {
+			configPath = "/etc/scarlix/reservation.json"
+		}
+		cfg, err := reservationops.LoadGovernorConfig(configPath)
+		if err != nil {
+			log.Fatalf("joined lifecycle: reservation config rejected: %v (fail closed)", err)
+		}
+		userToken := ""
+		for token, principal := range cfg.UserTokens {
+			if principal == computePrincipal {
+				userToken = token
+			}
+		}
+		if userToken == "" {
+			log.Fatalf("joined lifecycle: no reservation user token for compute principal %q in %s (fail closed)", computePrincipal, configPath)
+		}
+		identities, err := reservation.NewTokenIdentityProvider(cfg.UserTokens,
+			map[string]string{cfg.ReconcilerToken: reservationops.ReconcilerPrincipal})
+		if err != nil {
+			log.Fatalf("joined lifecycle: identity provider rejected: %v", err)
+		}
+		inventoryProvider, err := reservationops.NewHostInventoryProvider(cfg.ManagedPorts)
+		if err != nil {
+			log.Fatalf("joined lifecycle: inventory provider rejected: %v", err)
+		}
+		reservationMgr, err := reservation.NewFileBackedManager(reservationPath, computeAllocationPath,
+			reservation.DefaultPolicy(), reservation.RealClock{}, inventoryProvider,
+			reservationops.NewDockerCleanupVerifier(), identities)
+		if err != nil {
+			log.Fatalf("joined lifecycle: reservation composition rejected: %v", err)
+		}
+		orchestrator, err := lifecycle.New(admissionMgr, reservationMgr, computeManager, computeStore,
+			lifecycle.Config{Principal: computePrincipal, ReservationUserToken: userToken})
+		if err != nil {
+			log.Fatalf("joined lifecycle: orchestrator rejected: %v", err)
+		}
+		apiHandler.ConfigureLifecycle(orchestrator)
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				report, err := orchestrator.ReconcileOnce()
+				if err != nil {
+					log.Printf("joined lifecycle reconciler: %v", err)
+					continue
+				}
+				if len(report.Escalated) > 0 {
+					log.Printf("joined lifecycle reconciler: escalated stale RELEASING allocations %v to CLEANUP_REQUIRED", report.Escalated)
+				}
+			}
+		}()
+		log.Printf("Joined compute lifecycle intake enabled (reservation store: %s; release confirmation stays with the reservation governor)", reservationPath)
+	} else {
+		log.Printf("Joined compute lifecycle intake disabled; set SCARLIHQ_RESERVATION_STORE (+ compute + admission) to enable /api/compute/intake")
 	}
 
 	// v19.7.2 (Compute Fabric Phase 3, roadmap §7): the deterministic

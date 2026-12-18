@@ -187,7 +187,7 @@ func (h *Handler) computeBridgeAct(cmd agentfabric.CommandRecord, params agentfa
 	if !ok || strings.TrimSpace(owner) == "" {
 		return "", errors.New("agent owner resolution failed — the agent has no registry-declared owner principal")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ComputeLifecycleTimeout)
 	defer cancel()
 	var result workload.Result
 	var err error
