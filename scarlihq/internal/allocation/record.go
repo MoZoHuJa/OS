@@ -29,6 +29,10 @@ type Allocation struct {
 	RequestID      string `json:"request_id,omitempty"`      // correlation ID if available
 	IDempotencyKey string `json:"idempotency_key,omitempty"` // only if caller provided one
 	SchemaVersion  string `json:"schema_version"`            // always "v1" for now
+	// AdmissionID links the allocation to its admission capacity hold
+	// (v21.0 joined lifecycle, audit V6; additive omitempty field per
+	// the schema rule above). Empty for pre-v21.0 records.
+	AdmissionID string `json:"admission_id,omitempty"`
 
 	// === Contract reference ===
 	ContractVersion string `json:"contract_version"` // "v1" (from contract.ResourceContract.Version)
