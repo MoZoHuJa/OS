@@ -521,3 +521,70 @@ func nodeidentityForFabric(dir string, clock *fixedFabricClock) (*nodeidentity.R
 func fabricRegistryForCensus(nodeReg *nodeidentity.Registry, clock *fixedFabricClock) (*fabric.Registry, error) {
 	return fabric.NewRegistry(clock, identityStatusSource{reg: nodeReg}, 0)
 }
+
+// v21.0: production wiring — ConfigureInventoryV2(inventory.BuildSnapshotV2)
+// with SCARLIHQ_HOST_INVENTORY set serves HOST numbers (the route was
+// dead in production: the seam was never configured). Stale host file
+// → stale label + allocatable NULL, never container numbers.
+func TestResourcesProductionWiringHostInventory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host-inventory.json")
+	t.Setenv(inventory.HostInventoryEnv, path)
+	snap := &inventory.InventorySnapshotV2{
+		SchemaVersion: inventory.SchemaVersionV2,
+		SnapshotID:    "hostsnap0000000000000000000002",
+		ObservedAt:    time.Now().UTC(),
+		Host:          storage.HostResources{CPUThreads: 32, RAMTotalBytes: 128 << 30, RAMAvailableBytes: 96 << 30},
+		GPUs:          []inventory.GPU{{ID: "gpu.nvidia.0", UUID: "GPU-host", VRAMTotalMB: 24576, VRAMFreeMB: 24000, Healthy: true}},
+		Storage:       []storage.Device{},
+		Runtimes:      []inventory.Runtime{},
+		Models:        []inventory.ModelExecutionView{},
+	}
+	if err := inventory.WriteHostSnapshot(path, snap, "scarlix-inventory"); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(guard.New(), scarlix_mode.New(), profiles.New(t.TempDir()), "secret", "20.0.0")
+	h.ConfigureInventoryV2(inventory.BuildSnapshotV2) // exactly main.go's wiring
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	f := &resourcesFixture{h: h, mux: mux}
+	rec, doc := f.get(t, "/api/compute/resources")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s (want 200 — production wiring must not 503)", rec.Code, rec.Body.String())
+	}
+	nodes := nodesOf(doc)
+	if len(nodes) != 1 {
+		t.Fatalf("nodes=%v", nodes)
+	}
+	obs, _ := nodes[0]["observed"].(map[string]interface{})
+	host, _ := obs["host"].(map[string]interface{})
+	if host["cpu_threads"] != float64(32) {
+		t.Fatalf("observed host must be the HOST snapshot, got %v", host)
+	}
+	if nodes[0]["allocatable"] == nil {
+		t.Fatalf("fresh host snapshot must carry allocatable")
+	}
+
+	// Stale host file: stale label, allocatable NULL.
+	snap.ObservedAt = time.Now().UTC().Add(-10 * time.Minute)
+	if err := inventory.WriteHostSnapshot(path, snap, "scarlix-inventory"); err != nil {
+		t.Fatal(err)
+	}
+	rec, doc = f.get(t, "/api/compute/resources")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stale status=%d", rec.Code)
+	}
+	nodes = nodesOf(doc)
+	if _, present := nodes[0]["allocatable"]; present {
+		t.Fatalf("stale host snapshot must null allocatable, got %v", nodes[0]["allocatable"])
+	}
+	labels, _ := nodes[0]["labels"].([]interface{})
+	foundStale := false
+	for _, l := range labels {
+		if l == LabelStale {
+			foundStale = true
+		}
+	}
+	if !foundStale {
+		t.Fatalf("stale host snapshot must carry the stale label: %v", labels)
+	}
+}
