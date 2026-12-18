@@ -348,6 +348,12 @@ func TestProposalStoreLoadFailClosed(t *testing.T) {
 }
 
 func TestProposalStoreAtomicPersistRollback(t *testing.T) {
+	// Root ignores directory write permission bits, so a 0500 directory
+	// does not make persist fail; the rollback path cannot be exercised
+	// as root. Skip instead of reporting a false persist-discipline failure.
+	if os.Geteuid() == 0 {
+		t.Skip("permission-rollback test requires a non-root user (root writes into 0500 directories)")
+	}
 	dir := fabricTestDir(t)
 	s := newTestProposalStore(t, dir, 4)
 	if _, err := s.Capture(baseProposal()); err != nil {

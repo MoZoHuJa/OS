@@ -354,6 +354,12 @@ func TestGrantRegistry_LoadFailClosedOnPermissions(t *testing.T) {
 			if err := os.WriteFile(path, []byte(`{"version":1,"grants":[],"disables":[]}`), mode); err != nil {
 				t.Fatal(err)
 			}
+			// WriteFile's mode is masked by umask (e.g. umask 0007 turns
+			// 0604 into 0600); chmod explicitly so the mode under test is
+			// the mode on disk regardless of the runner's umask.
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
 			reg, err := NewGrantRegistry(path, []string{"zmor"}, 8, 4)
 			if err != nil {
 				t.Fatal(err)

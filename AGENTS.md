@@ -1,4 +1,9 @@
-# SCARLIX OS v19.2.9 — Agent Architecture
+# SCARLIX OS v20.0.1 — Agent Architecture
+
+> Note (v20.0.1): version header aligned with `VERSION`. The architecture
+> summary below was last fully reviewed for v19.2.9; for the current
+> control-plane state see `docs/RELEASE_NOTES_v20.0.0.md` and
+> `docs/OPERATOR_RUNBOOK_v20.0.0.md`.
 
 ## Inference Stack
 

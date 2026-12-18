@@ -37,7 +37,12 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
+	if len(os.Args) == 2 && (os.Args[1] == "-h" || os.Args[1] == "--help") {
+		fmt.Println("usage: scarlix-bridge-reader <file>")
+		fmt.Println("Atomically opens (O_NOFOLLOW), validates (owner UID 65532, mode 0600/0640/0700, regular file, size limit) and prints the host-bridge desired-mode file.")
+		return
+	}
+	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "usage: scarlix-bridge-reader <file>")
 		os.Exit(1)
 	}
