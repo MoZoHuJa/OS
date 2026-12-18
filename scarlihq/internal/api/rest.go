@@ -20,6 +20,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/gaming"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/nodeidentity"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/planner"
@@ -169,6 +170,9 @@ type Handler struct {
 	version          string // v18.2: passed from main (ldflags-injected)
 	computeManager   *workload.Manager
 	computePrincipal string
+	// v21.0 (audit V6): joined lifecycle orchestrator — nil until
+	// ConfigureLifecycle; intake 503s without it.
+	lifecycle *lifecycle.Orchestrator
 	// AK-2 (v19.4.1): Agent Kernel session surface — nil until
 	// ConfigureAgentKernel is called (opt-in, like the compute lifecycle).
 	agentStore *agentkernel.Store
@@ -371,6 +375,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// v19.6.7 (KPK-19.6.6-P1-01): operator surfaces require the ADMIN
 	// principal — a per-profile family token is refused here (403), identity
 	// is bound at the auth boundary, not self-declared at the action.
+	mux.HandleFunc("/api/compute/intake", h.authAdmin(h.computeIntake))
 	mux.HandleFunc("/api/compute/start", h.authAdmin(h.computeStart))
 	mux.HandleFunc("/api/compute/stop", h.authAdmin(h.computeStop))
 	// AK-2 (v19.4.1): Agent Kernel session surface — auth-gated like every
