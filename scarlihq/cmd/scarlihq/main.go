@@ -2,10 +2,13 @@ package main
 
 import (
 	_ "embed" // v18.5.1: blank import for //go:embed directive (Go 1.23 requires it)
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time" // v18.6 P1: explicit server timeouts
 
@@ -16,6 +19,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/airuntime"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/allocation"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/api"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/compute"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
@@ -61,6 +65,28 @@ func parseFabricLatencyClasses(decl string) map[string]string {
 	return out
 }
 
+// parseListenAddr validates the bind address + port (v21.0, audit V4).
+// The binary defaults to LOOPBACK; a non-loopback bind is an explicit
+// operator opt-in (SCARLIHQ_BIND), never a silent fallback. Hostnames
+// are refused — an IP literal states exactly which interface serves
+// plain HTTP. The shipped compose sets SCARLIHQ_BIND=0.0.0.0 inside
+// the container (Docker DNAT + scarlix-net peers need it) while the
+// host publish stays 127.0.0.1-only.
+func parseListenAddr(bind, port string) (addr string, loopback bool, err error) {
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
+	ip := net.ParseIP(bind)
+	if ip == nil {
+		return "", false, fmt.Errorf("SCARLIHQ_BIND %q is not an IP literal (use 127.0.0.1, a tailnet IP, or 0.0.0.0 to opt in to all interfaces)", bind)
+	}
+	p, perr := strconv.Atoi(port)
+	if perr != nil || p < 1 || p > 65535 {
+		return "", false, fmt.Errorf("SCARLIHQ_PORT %q is not a valid port (1-65535)", port)
+	}
+	return net.JoinHostPort(bind, port), ip.IsLoopback(), nil
+}
+
 //go:embed frontend/dist/index.html
 var indexHTML []byte
 
@@ -73,6 +99,9 @@ func main() {
 	authToken := os.Getenv("SCARLIHQ_TOKEN")
 	if authToken == "" {
 		log.Println("WARNING: SCARLIHQ_TOKEN not set — dashboard API will reject all requests. Set SCARLIHQ_TOKEN in /etc/scarlix/.env")
+	} else if len(authToken) < profiles.MinTokenLength {
+		// v21.0 (audit V4) phase 1: warn, do not refuse yet.
+		log.Printf("WARNING: SCARLIHQ_TOKEN is only %d characters — use at least %d (openssl rand -hex 32) and rotate it; a future release will refuse short tokens", len(authToken), profiles.MinTokenLength)
 	}
 
 	// Initialize subsystems (all file-based — no privileged host access needed)
@@ -98,6 +127,11 @@ func main() {
 	// REST API + MCP + WS — all behind token auth
 	// v18.2 P1: pass Version to Handler (was: separate const — ldflags couldn't override)
 	apiHandler := api.NewHandler(g, mode, pf, authToken, Version)
+	// v21.0 (audit V4): ONE failed-auth limiter shared by REST, MCP
+	// and WS — alternating surfaces must not double the budget.
+	authLimiter := authlimit.New()
+	apiHandler.ConfigureAuthLimiter(authLimiter)
+	webui.ConfigureAuthLimiter(authLimiter)
 	// Compute lifecycle is opt-in. The bearer token maps to one configured principal;
 	// do not enable this shared-token mode for multi-user deployments.
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_COMPUTE_ENABLED")), "true") {
@@ -686,6 +720,9 @@ func main() {
 		if err := apiHandler.ConfigureProfileAuthz(profileTokenIndex); err != nil {
 			log.Fatalf("per-profile authentication wiring failed: %v", err)
 		}
+		if weak := profileTokenIndex.WeakProfiles(); len(weak) > 0 {
+			log.Printf("WARNING: per-profile token(s) shorter than %d characters for profile(s) %s — rotate with openssl rand -hex 32; a future release will refuse short tokens", profiles.MinTokenLength, strings.Join(weak, ", "))
+		}
 		log.Printf("Per-profile authentication ENABLED (multi-user): %d profile identities bound to their own Bearer tokens — profile references are checked against the authenticated principal and omissions are DERIVED from it (REST + MCP, one shared authorization function); the household token remains the ADMIN identity — rotate it if it was ever shared (KPK-19.6.6-P1-01)", profileTokenIndex.Len())
 	} else if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_SINGLE_USER")), "true") {
 		log.Printf("Profile authentication: SINGLE-USER mode (SCARLIHQ_SINGLE_USER=true, explicit) — the household token is the ONE identity (the admin); profile references select policy contexts, they do not isolate users (KPK-19.6.6-P1-01)")
@@ -696,6 +733,7 @@ func main() {
 	apiHandler.RegisterRoutes(mux)
 
 	mcpServer := mcp.NewServer(g, mode, pf, authToken, Version)
+	mcpServer.ConfigureAuthLimiter(authLimiter)
 	if profileTokenIndex != nil {
 		if err := mcpServer.ConfigureProfileAuthz(profileTokenIndex); err != nil {
 			log.Fatalf("per-profile authentication wiring (MCP) failed: %v", err)
@@ -710,13 +748,23 @@ func main() {
 	// client refetches through the auth-gated REST surface.
 	webui.RegisterBarWS(mux, fabricBusRef)
 
-	// Start server
+	// Start server. v21.0 (audit V4): loopback by default in the
+	// binary itself, not only in compose. Plain HTTP is acceptable
+	// on loopback, the Docker bridge and a WireGuard tailnet; LAN /
+	// internet exposure belongs behind a TLS reverse proxy.
 	port := os.Getenv("SCARLIHQ_PORT")
 	if port == "" {
 		port = "8090"
 	}
+	listenAddr, loopback, err := parseListenAddr(strings.TrimSpace(os.Getenv("SCARLIHQ_BIND")), port)
+	if err != nil {
+		log.Fatalf("listen address rejected: %v", err)
+	}
+	if !loopback {
+		log.Printf("WARNING: SCARLIHQ_BIND=%s serves plain HTTP beyond loopback — the Bearer token travels in cleartext outside an encrypted transport. Prefer a tailnet IP, Tailscale Serve, an SSH tunnel, or a TLS reverse proxy", listenAddr)
+	}
 
-	log.Printf("ScarliHQ %s listening on :%s", Version, port)
+	log.Printf("ScarliHQ %s listening on %s", Version, listenAddr)
 	// v18.7.5 P0: Removed ?token=<SCARLIHQ_TOKEN> from dashboard URL hint
 	// (was: permanent token in URL → leaked in browser history/referrer/proxy logs).
 	// Users now log in via the auth gate (token pasted once per browser session,
@@ -732,7 +780,7 @@ func main() {
 	// beyond the AI chat budget (http.ResponseController — internal/api/airuntime.go),
 	// so a legitimate slow local-model answer is written, never cut by this default.
 	srv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              listenAddr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
