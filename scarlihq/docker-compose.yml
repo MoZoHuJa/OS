@@ -81,6 +81,15 @@ services:
       # STARTUP (tamper discipline), an unwritable DEFAULT degrades the
       # budgets to loudly-warned informational metadata.
       #   - SCARLIHQ_AIRUNTIME_BUDGET_LEDGER=/var/lib/scarlihq-budget/token-budget.json
+      # v21.2 OPT-IN own OpenAI gateway (/v1/* in ScarliHQ — LiteLLM
+      # replacement candidate; disabled by default, routes do not exist
+      # until enabled). Requires a scarlix.gateway/v1 config declaring
+      # t1 (sglang/vllm) + t2 (beellama) tiers and models with manifest
+      # shape; t3 InferSSD is experimental and refused by routing.
+      # Per-profile keys + the shared budget ledger apply.
+      #   - SCARLIHQ_GATEWAY_ENABLED=true
+      #   - SCARLIHQ_GATEWAY_CONFIG=/etc/scarlix/gateway.json
+      #   - SCARLIHQ_GATEWAY_BUDGET_LEDGER=/var/lib/scarlihq-budget/token-budget.json
       # v19.3.2 — OPT-IN compute lifecycle (F-04 closure). Uncomment BOTH the
       # two volumes below AND these env vars to enable /api/compute/start|stop.
       # Prerequisites (in order):
