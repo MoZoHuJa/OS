@@ -882,7 +882,7 @@ else
   #   elif branch means the build was skipped/aborted — crit here too for safety.
   log "Installing SCARLIX scripts (CRITICAL)..."
   # v18.8.3 P1 (A-a): Added generate-litellm-config.sh (dynamic LiteLLM config from models.yaml)
-  for binfile in scarlix-wizard scarlix-mode model-manager.sh download-models.sh scarlix-doctor scarlix-host-bridge generate-sha256sums.sh generate-litellm-config.sh scarlix-bridge-reader scarlix-gpu scarlix-inventory scarlix-contract scarlix-monitor scarlix-scheduler scarlix-host-workload-bridge scarlix-reservation scarlix scarlix-smoke-test.sh scarlix-gaming-install scarlix-stale-audit.sh; do
+  for binfile in scarlix-wizard scarlix-mode model-manager.sh download-models.sh scarlix-doctor scarlix-host-bridge generate-sha256sums.sh generate-litellm-config.sh scarlix-bridge-reader scarlix-gpu scarlix-inventory scarlix-contract scarlix-monitor scarlix-scheduler scarlix-host-workload-bridge scarlix-reservation scarlix scarlix-smoke-test.sh scarlix-gaming-install scarlix-stale-audit.sh scarlix-pi-bolt; do
     src="$REPO_DIR/files/usr/local/bin/$binfile"
     if [ -f "$src" ]; then
       # v19.1.13 P1: Fix copy loop regression. Was: `cp && chmod && ok || warn && continue`
@@ -953,6 +953,11 @@ else
     #   scarlix-gaming-install AND the host-bridge gaming inventory detection).
     #   warn-only: gaming is optional by design — an AI/server-only host must
     #   still install cleanly without the optional gaming stack.
+    # v21.0 (audit V1): install the upgrade rsync exclude list alongside.
+    if [ -f "$REPO_DIR/files/usr/local/share/scarlix/upgrade-rsync-excludes.txt" ]; then
+      cp "$REPO_DIR/files/usr/local/share/scarlix/upgrade-rsync-excludes.txt" /usr/local/share/scarlix/upgrade-rsync-excludes.txt 2>/dev/null \
+        || warn "Cannot copy upgrade-rsync-excludes.txt to /usr/local/share/scarlix/"
+    fi
     if [ -f "$REPO_DIR/files/usr/local/share/scarlix/gaming-packages.conf" ]; then
       cp "$REPO_DIR/files/usr/local/share/scarlix/gaming-packages.conf" /usr/local/share/scarlix/gaming-packages.conf 2>/dev/null \
         || warn "Cannot copy gaming-packages.conf to /usr/local/share/scarlix/ (optional gaming stack)"
@@ -1014,22 +1019,45 @@ else
 
   # Q6a: Copy ALL stacks INCLUDING scarlihq (was typo'd as scarlihp in v17.3)
   log "Copying SCARLIX stacks to /opt/scarlix/..."
+  # v21.0 (audit V1): upgrade sync must never delete runtime data.
+  # rsync --delete previously mirrored the repo over /opt/scarlix/<stack>,
+  # deleting bind-mount data inside the stacks (hp-agent DB, jellyfin
+  # config, hermes config...). Now: (1) a pre-upgrade backup of the
+  # current tree (fail-closed; opt out with
+  # SCARLIX_SKIP_PREUPGRADE_BACKUP=1), (2) rsync --delete with the
+  # shipped exclude list for runtime data/config/secrets, (3) the
+  # no-rsync fallback overlays instead of rm -rf (stale code files may
+  # remain, runtime data cannot be lost).
+  RSYNC_EXCLUDES="$REPO_DIR/files/usr/local/share/scarlix/upgrade-rsync-excludes.txt"
+  [ -f "$RSYNC_EXCLUDES" ] || crit "upgrade-rsync-excludes.txt missing — refusing destructive sync"
+  if [ -d /opt/scarlix ] && [ -n "$(ls -A /opt/scarlix 2>/dev/null)" ] && [ "${SCARLIX_SKIP_PREUPGRADE_BACKUP:-0}" != "1" ]; then
+    mkdir -p /var/backups/scarlix || crit "Cannot create /var/backups/scarlix"
+    BACKUP_FILE="/var/backups/scarlix/pre-upgrade-$(date +%Y%m%d-%H%M%S).tar.gz"
+    # Exclude model weights/caches (huge, re-downloadable); code, config
+    # and databases are what a rollback needs.
+    if tar --exclude='*/data/models' --exclude='*/cache' -czf "$BACKUP_FILE" -C /opt scarlix 2>/dev/null; then
+      chmod 600 "$BACKUP_FILE" || crit "Cannot chmod 600 $BACKUP_FILE"
+      ok "Pre-upgrade backup: $BACKUP_FILE"
+    else
+      rm -f "$BACKUP_FILE"
+      crit "Pre-upgrade backup failed — aborting before sync (set SCARLIX_SKIP_PREUPGRADE_BACKUP=1 to override deliberately)"
+    fi
+  fi
   for dir in ai agents gaming voice network security monitoring workspace scarlihq hp-agent media-tools; do
     if [ -d "$REPO_DIR/$dir" ]; then
       mkdir -p "/opt/scarlix/$dir"
-      # v18.4 P1: rsync --delete (was: cp -r — left stale files from old versions)
       if command -v rsync >/dev/null 2>&1; then
-        if rsync -a --delete "$REPO_DIR/$dir/" "/opt/scarlix/$dir/" 2>/dev/null; then
-          ok "/opt/scarlix/$dir/ (rsync --delete)"
+        if rsync -a --delete --exclude-from="$RSYNC_EXCLUDES" "$REPO_DIR/$dir/" "/opt/scarlix/$dir/" 2>/dev/null; then
+          ok "/opt/scarlix/$dir/ (rsync --delete, runtime data excluded)"
         else
           crit "Failed to rsync $dir/ to /opt/scarlix/"
         fi
       else
-        # Fallback: rm + cp if rsync not available
-        rm -rf "/opt/scarlix/$dir"
-        mkdir -p "/opt/scarlix/$dir"
+        # Fallback without rsync: overlay copy, NEVER rm -rf the stack
+        # (v21.0 V1 — rm+cp deleted runtime data exactly like --delete).
+        warn "rsync not available — overlay copy for $dir/ (stale files may remain; runtime data preserved)"
         if cp -a "$REPO_DIR/$dir/." "/opt/scarlix/$dir/" 2>/dev/null; then
-          ok "/opt/scarlix/$dir/ (rm+cp fallback)"
+          ok "/opt/scarlix/$dir/ (overlay cp fallback)"
         else
           crit "Failed to copy $dir/ to /opt/scarlix/"
         fi
@@ -1211,13 +1239,27 @@ else
         else
           warn "Failed to write agent.env — Pi-Bolt may not have API keys"
         fi
-        # v19.1.16 P2-7: Add source line to .bashrc + .zshrc + fish config (idempotent)
+        # v21.0 (audit V3): the admin token must not live in EVERY user
+        # shell. agent.env (600) stays, but it is no longer sourced from
+        # .bashrc/.zshrc by default — the scarlix-pi-bolt wrapper sources
+        # it only into the agent process tree. Existing source lines from
+        # older installs are removed (migration); operators who really
+        # want shell-wide tokens opt in with SCARLIX_AGENT_ENV_SHELL=1.
+        # NOTE: a token that was shell-wide should be rotated.
         for rc_profile in /home/$REAL_USER/.bashrc /home/$REAL_USER/.zshrc; do
-          if [ -f "$rc_profile" ] && ! grep -q "scarlix/agent.env" "$rc_profile" 2>/dev/null; then
+          if [ -f "$rc_profile" ] && grep -q "scarlix/agent.env" "$rc_profile" 2>/dev/null; then
+            if [ "${SCARLIX_AGENT_ENV_SHELL:-0}" != "1" ]; then
+              sed -i '/scarlix\/agent\.env/d' "$rc_profile" \
+                && ok "Removed agent.env source line from $rc_profile (v21.0 V3 — use scarlix-pi-bolt; rotate SCARLIHQ_TOKEN)" \
+                || warn "Could not remove agent.env source line from $rc_profile — remove it manually"
+              chown "$REAL_USER:$REAL_USER" "$rc_profile"
+            fi
+          elif [ -f "$rc_profile" ] && [ "${SCARLIX_AGENT_ENV_SHELL:-0}" = "1" ]; then
             echo "" >> "$rc_profile"
-            echo "# SCARLIX OS agent secrets for Pi-Bolt (v19.1.19)" >> "$rc_profile"
+            echo "# SCARLIX OS agent secrets for Pi-Bolt (opt-in SCARLIX_AGENT_ENV_SHELL=1)" >> "$rc_profile"
             echo '[ -f "$HOME/.config/scarlix/agent.env" ] && source "$HOME/.config/scarlix/agent.env"' >> "$rc_profile"
             chown "$REAL_USER:$REAL_USER" "$rc_profile"
+            warn "SCARLIX_AGENT_ENV_SHELL=1: admin token is shell-wide in $rc_profile (audit V3)"
           fi
         done
         # v19.1.17 P2 (Zmor-3): Fish shell — bash `export KEY='val'` doesn't work in fish.
@@ -1245,10 +1287,18 @@ else
           } | sudo -u "$REAL_USER" bash -c 'umask 077; d="$HOME/.config/scarlix"; mkdir -p "$d" && cat > "$d/agent.env.fish" && chmod 600 "$d/agent.env.fish"'
           if [ "${PIPESTATUS[1]:-$?}" -eq 0 ]; then
             ok "Fish agent secrets written to ~/.config/scarlix/agent.env.fish (600, user-owned)"
-            # Only add source line to config.fish if the secrets file was written OK
-            if ! grep -q "scarlix/agent.env.fish" "$FISH_CONFIG" 2>/dev/null; then
+            # v21.0 (audit V3): same as bash/zsh — no shell-wide source
+            # by default; remove old lines, opt-in via SCARLIX_AGENT_ENV_SHELL=1.
+            if grep -q "scarlix/agent.env.fish" "$FISH_CONFIG" 2>/dev/null; then
+              if [ "${SCARLIX_AGENT_ENV_SHELL:-0}" != "1" ]; then
+                sed -i '/scarlix\/agent\.env\.fish/d' "$FISH_CONFIG" \
+                  && ok "Removed agent.env.fish source line from $FISH_CONFIG (v21.0 V3)" \
+                  || warn "Could not remove agent.env.fish source line from $FISH_CONFIG — remove it manually"
+                chown "$REAL_USER:$REAL_USER" "$FISH_CONFIG"
+              fi
+            elif [ "${SCARLIX_AGENT_ENV_SHELL:-0}" = "1" ]; then
               echo "" >> "$FISH_CONFIG"
-              echo "# SCARLIX OS agent secrets for Pi-Bolt (v19.1.19)" >> "$FISH_CONFIG"
+              echo "# SCARLIX OS agent secrets for Pi-Bolt (opt-in SCARLIX_AGENT_ENV_SHELL=1)" >> "$FISH_CONFIG"
               echo 'test -f "$HOME/.config/scarlix/agent.env.fish"; and source "$HOME/.config/scarlix/agent.env.fish"' >> "$FISH_CONFIG"
               chown "$REAL_USER:$REAL_USER" "$FISH_CONFIG"
             fi
