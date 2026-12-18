@@ -23,6 +23,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/compute"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/mcp"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
@@ -135,6 +136,11 @@ func main() {
 	// and WS — alternating surfaces must not double the budget.
 	authLimiter := authlimit.New()
 	apiHandler.ConfigureAuthLimiter(authLimiter)
+	// v21.0: the resources view rides the inventory seam — wire it in
+	// production (it was dead: 503 "inventory source not configured").
+	// BuildSnapshotV2 reads the host-bridge snapshot file when
+	// SCARLIHQ_HOST_INVENTORY is set (compose), local collectors else.
+	apiHandler.ConfigureInventoryV2(inventory.BuildSnapshotV2)
 	webui.ConfigureAuthLimiter(authLimiter)
 	// Compute lifecycle is opt-in. The bearer token maps to one configured principal;
 	// do not enable this shared-token mode for multi-user deployments.

@@ -26,6 +26,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -173,7 +174,21 @@ func newSnapshotID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// BuildSnapshotV2 composes the unified read-only snapshot: the frozen v1
+// BuildSnapshotV2 is the consumer entry point. When
+// SCARLIHQ_HOST_INVENTORY names a host-bridge snapshot file (the
+// container deployment — see hostsnapshot.go), the snapshot is the
+// HOST's, produced host-side; a missing/corrupt file fails closed to
+// an unavailable snapshot, never to container-local numbers. When
+// unset (host-side binaries, dev), the local collectors run.
+func BuildSnapshotV2() (*InventorySnapshotV2, error) {
+	if path := strings.TrimSpace(os.Getenv(HostInventoryEnv)); path != "" {
+		return buildSnapshotV2FromHostFile(path)
+	}
+	return BuildSnapshotV2Local()
+}
+
+// BuildSnapshotV2Local composes the unified read-only snapshot from
+// THIS process's collectors: the frozen v1
 // collectors (GPUs, GPU health, runtimes, models) + the new storage and
 // modelmeta collectors, with per-source provenance for every component.
 // It READS ONLY — no workload execution, no capacity reservation, no
@@ -183,7 +198,7 @@ func newSnapshotID() (string, error) {
 // Failure semantics: every component degrades independently to its empty
 // shape + an "unavailable" source status; the snapshot itself is always
 // built (a partial inventory with honest markers beats a 500 with none).
-func BuildSnapshotV2() (*InventorySnapshotV2, error) {
+func BuildSnapshotV2Local() (*InventorySnapshotV2, error) {
 	id, err := newSnapshotID()
 	if err != nil {
 		return nil, err

@@ -53,6 +53,12 @@ services:
       # Hermes) cannot reach it. Host exposure stays loopback-only
       # via the ports mapping above — do not widen that mapping.
       - SCARLIHQ_BIND=0.0.0.0
+      # v21.0 host inventory: inventory/admission/resources read the
+      # HOST snapshot the scarlix-host-bridge timer publishes into the
+      # ro /var/lib/scarlix mount — never this container's own /proc,
+      # mounts, or (absent) nvidia-smi/docker. Missing/stale/corrupt
+      # file fails closed (unknown capacity), no container fallback.
+      - SCARLIHQ_HOST_INVENTORY=/var/lib/scarlix/host-inventory.json
       - SCARLIHQ_TOKEN=${SCARLIHQ_TOKEN}
       - TZ=Europe/Bratislava
       # v19.6.7 (KPK-19.6.6-P1-01): PER-PROFILE AUTHENTICATION — the file
