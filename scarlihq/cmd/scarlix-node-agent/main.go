@@ -36,7 +36,7 @@ import (
 type inventorySnapshots struct{}
 
 func (inventorySnapshots) Current() (*inventory.InventorySnapshotV2, error) {
-	return inventory.BuildSnapshotV2()
+	return inventory.BuildSnapshotV2Local() // host-side binary: local collectors, never the bridge file
 }
 
 func main() {
