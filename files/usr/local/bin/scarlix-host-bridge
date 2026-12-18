@@ -555,4 +555,17 @@ fi
 # v18.7.7 P2: use $BRIDGE_LOG (was: hardcoded /var/log/scarlix-host-bridge.log).
 chmod 644 "$STATUS_FILE" 2>/dev/null || { echo "FATAL: cannot chmod status" >> "$BRIDGE_LOG"; exit 1; }
 
+# v21.0 host inventory: publish the host-side inventory snapshot the
+# ScarliHQ container consumes via SCARLIHQ_HOST_INVENTORY (admission /
+# planner / resources decide from HOST numbers, not the container's).
+# Bounded + non-fatal to the status path: on failure the previous file
+# ages into staleness and admission fail-closed refuses — the honest
+# degradation, logged here. Atomic publish lives in the Go producer.
+if [ -x /usr/local/bin/scarlix-inventory ]; then
+    timeout 20s /usr/local/bin/scarlix-inventory --host-snapshot "$STATE_DIR/host-inventory.json" >/dev/null 2>>"$BRIDGE_LOG" \
+        || echo "[$(date '+%H:%M:%S')] WARN: host-inventory publish failed (snapshot will age stale; admission fail-closed)" >> "$BRIDGE_LOG" 2>/dev/null || true
+else
+    echo "[$(date '+%H:%M:%S')] WARN: scarlix-inventory not installed — host-inventory.json not published (admission fail-closed)" >> "$BRIDGE_LOG" 2>/dev/null || true
+fi
+
 exit 0
