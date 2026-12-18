@@ -166,9 +166,9 @@ func (h *Handler) agentCompute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 3. Workload bridge call (ownership enforced there; 45s like the
-	// direct lifecycle surface).
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	// 3. Workload bridge call (ownership enforced there; same
+	// ComputeLifecycleTimeout budget as the direct surface, v21.0 V5).
+	ctx, cancel := context.WithTimeout(r.Context(), ComputeLifecycleTimeout)
 	defer cancel()
 	var result workload.Result
 	if action == "start" {
