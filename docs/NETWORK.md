@@ -1,7 +1,11 @@
-# SCARLIX OS v19 — Network Topology
+# SCARLIX OS — Network Topology
 
-> **v19.0.4:** Header updated from v12 (topology/ports unchanged — still matches
-> the v19 runtime: ScarliHQ :8090, SGLang :30000, Ollama :11435, LiteLLM :4001).
+> **v21.2:** Inference/gateway ports updated for the 2+1 tier stack:
+> ScarliHQ :8090 (dashboard + opt-in own OpenAI gateway `/v1`),
+> SGLang (T1) :30000, vLLM (T1 profile, experimental) :8089,
+> BeeLlama (T2) :11438. Ollama :11435, LiteLLM :4001 and SMG :4000 were
+> removed from the default stack — see `docs/MIGRATION-v21.2-gateway.md`.
+> (Header history: v19.0.4 updated it from v12.)
 
 ## LAN
 
@@ -36,7 +40,7 @@
 | coolify.scarlix.example.com | Coolify PaaS | 8000 |
 | files.scarlix.example.com | Nextcloud | 8080 |
 | photos.scarlix.example.com | Photoprism | 2342 |
-| ai.scarlix.example.com | LiteLLM (OpenAI API) | 4000 |
+| ai.scarlix.example.com | ScarliHQ gateway (OpenAI API `/v1`, opt-in) | 8090 |
 | auth.scarlix.example.com | Authelia SSO | 9091 |
 | monitoring.scarlix.example.com | Grafana | 3000 |
 
@@ -45,14 +49,13 @@
 ### Main (192.168.1.100 / 100.64.0.1)
 | Port | Service |
 |------|---------|
-| 8090 | ScarliHQ HTTP |
+| 8090 | ScarliHQ HTTP (dashboard + REST/MCP + opt-in OpenAI gateway `/v1`) |
 | 8091 | ScarliHQ WS/MCP |
 | 3000 | Buzz Relay |
 | 7999 | Hermes Agent |
-| 30000 | SGLang (GPU 0) |
-| 11435 | Ollama (GPU 1) |
-| 11438 | llama.cpp (CPU) |
-| 4000 | LiteLLM Gateway |
+| 30000 | SGLang T1 (GPU 0) |
+| 8089 | vLLM T1 profile (GPU 1, experimental) |
+| 11438 | BeeLlama / llama.cpp T2 (CPU) |
 | 8002 | Whisper STT |
 | 8003 | Piper TTS |
 | 80/443 | Caddy Proxy |
