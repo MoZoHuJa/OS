@@ -360,7 +360,7 @@ jobs:
 # (the fabric planner), api (the fabric HTTP surface).
       - name: Lifecycle, host bridge and fabric race tests
         working-directory: scarlihq
-        run: go test -race ./internal/allocation ./internal/inventory ./internal/reservation ./internal/workload ./internal/hostbridge ./internal/compute ./internal/nodeidentity ./internal/fabric ./internal/nodeagent ./internal/planner ./internal/api ./internal/authlimit ./internal/lifecycle ./internal/admission ./internal/agentfabric ./internal/agentkernel ./internal/profiles ./internal/gateway
+        run: go test -race ./internal/allocation ./internal/inventory ./internal/reservation ./internal/workload ./internal/hostbridge ./internal/compute ./internal/nodeidentity ./internal/fabric ./internal/nodeagent ./internal/planner ./internal/api ./internal/authlimit ./internal/lifecycle ./internal/admission ./internal/agentfabric ./internal/agentkernel ./internal/profiles ./internal/gateway ./internal/modelmeta
 
   # v17.9.8 P2: Real ScarliHQ Docker build (catches Dockerfile + go.mod issues)
   # v17.9.9 P2: Added runtime smoke test (container starts + /api/health responds)
