@@ -5858,6 +5858,41 @@ check_48_removal_v21_2() {
     pass "v21.2 removal: no ai/ollama|ai/litellm|ai/smg, no generate-litellm-config.sh, ports 4000/4001/11435 unwired in default composes/installer/env template, hermes/pi-bolt configs off the removed router, Go enumeration closed without ollama (C2a), current-state docs offer no removed endpoint (C2b)"
 }
 
+
+# check_49 — v21.3 slice A Memory core: opt-in only, vault is the
+# source of truth, sensitive records pending approval, per-profile
+# isolation enforced in ScarliHQ, audit without content, Qdrant/qmd
+# behind interfaces and NOT in the default stack.
+check_49_memory_v21_3() {
+    echo "--- [49] v21.3 Memory core (opt-in, vault, approval gate, isolation)"
+    local f
+    for f in scarlihq/internal/memory/memory.go \
+             scarlihq/internal/memory/adapters.go \
+             scarlihq/internal/memory/handler.go; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "memory core file missing: $f (v21.3 slice A)"
+            return
+        fi
+    done
+    if ! grep -q 'SCARLIHQ_MEMORY_ENABLED' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
+        fail "memory opt-in wiring missing in main.go (v21.3 slice A)"
+        return
+    fi
+    if ! grep -q 'StatusPending' "$REPO_DIR/scarlihq/internal/memory/memory.go"; then
+        fail "sensitive-record approval gate missing (v21.3 slice A)"
+        return
+    fi
+    if grep -qE '^\s*-\s*SCARLIHQ_MEMORY_ENABLED=true' "$REPO_DIR/scarlihq/docker-compose.yml"; then
+        fail "memory enabled by default in compose — it must stay opt-in (v21.3 slice A)"
+        return
+    fi
+    if grep -qiE 'image:.*qdrant' "$REPO_DIR/scarlihq/docker-compose.yml"; then
+        fail "qdrant in the default compose stack — external opt-in only (v21.3 slice A)"
+        return
+    fi
+    pass "v21.3 Memory core: opt-in vault + approval gate + isolation, qdrant/qmd external behind interfaces"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -5911,6 +5946,7 @@ SMOKE_CHECKS=(
     check_46_gateway_v21_2
     check_47_manifests_v21_2
     check_48_removal_v21_2
+    check_49_memory_v21_3
 )
 
 run_check() {

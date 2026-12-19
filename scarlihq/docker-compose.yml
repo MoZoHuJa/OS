@@ -93,6 +93,15 @@ services:
       #   - SCARLIHQ_GATEWAY_ENABLED=true
       #   - SCARLIHQ_GATEWAY_CONFIG=/etc/scarlix/gateway.json
       #   - SCARLIHQ_GATEWAY_BUDGET_LEDGER=/var/lib/scarlihq-budget/token-budget.json
+      # v21.3 slice A — OPT-IN Memory core. Uncomment to enable
+      # /api/memory/* (markdown vault = source of truth; sensitive
+      # records pending approval; per-profile isolation). Qdrant/qmd
+      # are external opt-in backends, not in the default stack.
+      #   - SCARLIHQ_MEMORY_ENABLED=true
+      #   - SCARLIHQ_MEMORY_VAULT=/var/lib/scarlihq-memory/vault
+      #   - SCARLIHQ_MEMORY_QDRANT_URL=http://qdrant:6333
+      #   - SCARLIHQ_MEMORY_EMBED_MODEL=scarlix-embed
+      #   - SCARLIHQ_MEMORY_QMD_BIN=/usr/local/bin/qmd
       # v19.3.2 — OPT-IN compute lifecycle (F-04 closure). Uncomment BOTH the
       # two volumes below AND these env vars to enable /api/compute/start|stop.
       # Prerequisites (in order):
