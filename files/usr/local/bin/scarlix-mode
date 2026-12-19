@@ -74,7 +74,7 @@ EXPERIMENTAL=0
 #       a compose override (docker-compose.gpu-adapter.yml) re-pins vLLM to
 #       GPU 0 and vLLM starts with an explicit sharing warning.
 #     - nvidia-smi unavailable → GPU_COUNT=0 (CPU-only host): vLLM skipped
-#       the same way; SGLang's own start failure falls back to BeeLlama/Ollama.
+#       the same way; SGLang's own start failure falls back to BeeLlama (T2 CPU, last fallback).
 GPU_COUNT=0
 if command -v nvidia-smi >/dev/null 2>&1; then
   GPU_COUNT="$(nvidia-smi -L 2>/dev/null | wc -l || echo 0)"
@@ -240,9 +240,6 @@ generate_env_file() {
   local sglang_max_running="4"
   # v18.8.7 P1-06: shm_size from models.yaml (was: hardcoded 8gb in compose)
   local sglang_shm_size="4gb"
-  # v18.8.8 P2-01: Ollama runtime config from models.yaml (was: hardcoded in compose)
-  local ollama_keep_alive="15m"
-  local ollama_num_parallel="2"
   # v18.8.9 P1-02: vLLM + BeeLlama runtime params from models.yaml
   local vllm_tensor_parallel="1"
   local vllm_max_model_len="32768"
@@ -264,9 +261,6 @@ generate_env_file() {
     sglang_chunked_prefill=$(yaml_get '.sglang.chunked_prefill_size' "$sglang_chunked_prefill") || return 1
     sglang_max_running=$(yaml_get '.sglang.max_running_requests' "$sglang_max_running") || return 1
     sglang_shm_size=$(yaml_get '.sglang.shm_size' "$sglang_shm_size") || return 1
-    # v18.8.8 P2-01: Ollama runtime config from models.yaml
-    ollama_keep_alive=$(yaml_get '.ollama.keep_alive' "$ollama_keep_alive") || return 1
-    ollama_num_parallel=$(yaml_get '.ollama.num_parallel' "$ollama_num_parallel") || return 1
     # v18.8.9 P1-02: vLLM + BeeLlama runtime params
     vllm_tensor_parallel=$(yaml_get '.vllm.tensor_parallel_size' "$vllm_tensor_parallel") || return 1
     vllm_max_model_len=$(yaml_get '.vllm.max_model_len' "$vllm_max_model_len") || return 1
@@ -332,9 +326,6 @@ SGLANG_CHUNKED_PREFILL=$sglang_chunked_prefill
 SGLANG_MAX_RUNNING=$sglang_max_running
 # v18.8.7 P1-06: shm_size from models.yaml (was: hardcoded in compose)
 SGLANG_SHM_SIZE=$sglang_shm_size
-# v18.8.8 P2-01: Ollama runtime config from models.yaml
-OLLAMA_KEEP_ALIVE=$ollama_keep_alive
-OLLAMA_NUM_PARALLEL=$ollama_num_parallel
 # v18.8.9 P1-02: vLLM runtime params
 VLLM_TENSOR_PARALLEL=$vllm_tensor_parallel
 VLLM_MAX_MODEL_LEN=$vllm_max_model_len
@@ -371,8 +362,6 @@ EOF
   export SGLANG_CHUNKED_PREFILL="$sglang_chunked_prefill"
   export SGLANG_MAX_RUNNING="$sglang_max_running"
   export SGLANG_SHM_SIZE="$sglang_shm_size"
-  export OLLAMA_KEEP_ALIVE="$ollama_keep_alive"
-  export OLLAMA_NUM_PARALLEL="$ollama_num_parallel"
   export VLLM_TENSOR_PARALLEL="$vllm_tensor_parallel"
   export VLLM_MAX_MODEL_LEN="$vllm_max_model_len"
   export VLLM_TRUST_FLAG="$vllm_trust_flag"
@@ -381,17 +370,9 @@ EOF
   export LLAMACPP_CACHE_TYPE_K="$beellama_cache_type_k"
   export LLAMACPP_CACHE_TYPE_V="$beellama_cache_type_v"
 
-  # v18.8.3 P1 (A-a): Regenerate LiteLLM config from models.yaml (was: hardcoded
-  #   config.yaml → model ID mismatch. Now: if generate-litellm-config.sh exists,
-  #   regenerate config before starting AI so LiteLLM always matches current model.)
-  # v18.8.7 P1-01: FAIL CLOSED (was: || log "WARNING" → stale config could route
-  #   to wrong model silently. Now: return 1 so scarlix-mode ai aborts.)
-  if [ -x /usr/local/bin/generate-litellm-config.sh ] && [ -f "$MODELS_YAML" ]; then
-    if ! /usr/local/bin/generate-litellm-config.sh "$MODELS_YAML" /opt/scarlix/ai/litellm/config.yaml >> "$LOG_FILE" 2>&1; then
-      log "ERROR: LiteLLM config generation failed — refusing to start AI with stale config"
-      return 1
-    fi
-  fi
+  # v21.2: no gateway config is generated here — the OpenAI gateway lives
+  # in ScarliHQ (opt-in via SCARLIHQ_GATEWAY_ENABLED + SCARLIHQ_GATEWAY_CONFIG)
+  # and scarlix-mode never starts it as a container.
 }
 
 # P1 FIX v17.8: Always regenerate, then source
@@ -433,36 +414,24 @@ check_model_exists() {
   return 1
 }
 
-# v18.9.2 P2: Atomic file write helper (was: echo > file → partial on crash)
-# v18.9.3 P3: Add chmod 600 (was: no permissions set → file could be world-readable)
-atomic_write() {
-  local file="$1" content="$2"
-  local tmp
-  tmp=$(mktemp "${file}.XXXXXX") || return 1
-  printf '%s\n' "$content" > "$tmp" || { rm -f "$tmp"; return 1; }
-  chmod 600 "$tmp" 2>/dev/null || true  # v18.9.3 P3: ensure 600 even if umask differs
-  mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+# v21.2 upgrade hygiene (migration): stop/remove the pre-v21.2 legacy
+# containers (ollama-agent, litellm, smg) if an upgraded host still has
+# them. Container removal only — `docker rm` WITHOUT -v, so no volume or
+# model data is deleted; old data stays on disk for manual cleanup or
+# rollback. This is the only remaining reference to those runtimes in
+# this script: they are never started, configured or health-checked.
+stop_legacy_containers() {
+  local legacy
+  for legacy in ollama-agent litellm smg; do
+    docker stop "$legacy" >/dev/null 2>&1 || true
+    docker rm "$legacy" >/dev/null 2>&1 || true
+  done
 }
 
 dump_vram() {
   log "Releasing VRAM..."
-  # P1 v17.9.3: Read Ollama model from yaml (was hardcoded qwen2.5:3b)
-  local ollama_model="qwen2.5:3b"
-  if [ -f "$MODELS_YAML" ] && command -v yq >/dev/null 2>&1; then
-    ollama_model=$(yq -r '.ollama.model // "qwen2.5:3b"' "$MODELS_YAML" 2>/dev/null || echo "qwen2.5:3b")
-    [ "$ollama_model" = "null" ] && ollama_model="qwen2.5:3b"
-  fi
-  # v18.8.5 P0: Fallback to default Ollama port 11434 (was: only 11435 — our
-  #   mapped port. If Ollama is listening on 11434 instead, keep_alive:0 never
-  #   got sent → model stayed in RAM → VRAM leak on mode switch. Now: try 11435
-  #   first, fall back to 11434, then `|| true` so dump_vram never aborts.)
-  # v18.8.6 P1: --max-time 10 (was: no timeout → curl could hang on dead Ollama
-  #   API → mode switch blocked indefinitely. Now: bounded 10s per attempt.)
-  curl -s --max-time 10 -X POST "http://localhost:11435/api/generate" -d "{\"model\":\"$ollama_model\",\"keep_alive\":0}" >/dev/null 2>&1 || \
-    curl -s --max-time 10 -X POST "http://localhost:11434/api/generate" -d "{\"model\":\"$ollama_model\",\"keep_alive\":0}" >/dev/null 2>&1 || true
-  # v18.8.2 P1: Also stop LiteLLM gateway (was: only AI engines stopped → LiteLLM
-  #   kept running pointing to dead backends → /v1/chat/completions would hang.)
-  docker stop sglang vllm beellama ollama-agent litellm 2>/dev/null || true
+  docker stop sglang vllm beellama 2>/dev/null || true
+  stop_legacy_containers
   sleep 3
 }
 
@@ -590,7 +559,7 @@ healthcheck_and_restart() {
     fi
     # v18.8.8 P1-01: Hash now covers ALL runtime-relevant params (was: missing
     #   vllm.tensor_parallel_size, vllm.max_model_len, beellama.context_size/threads/
-    #   cache_type_k/cache_type_v, ollama.keep_alive/num_parallel → changing these
+    #   cache_type_k/cache_type_v → changing these
     #   didn't trigger recreate → stale config kept running.)
     current_hash=$(yq -r '
       .sglang.model_path,
@@ -607,10 +576,7 @@ healthcheck_and_restart() {
       .beellama.context_size,
       .beellama.threads,
       .beellama.cache_type_k,
-      .beellama.cache_type_v,
-      .ollama.model,
-      .ollama.keep_alive,
-      .ollama.num_parallel
+      .beellama.cache_type_v
     ' "$MODELS_YAML" 2>/dev/null | sha256sum | awk '{print $1}')
     if [ -z "$current_hash" ]; then
       log "ERROR: models.yaml hash computation failed (yq returned empty)"
@@ -629,7 +595,7 @@ healthcheck_and_restart() {
       #   → if sglang was removed but vllm/beellama existed, system thought
       #   "no containers" → stale config persisted without recreate.)
       local any_existing=""
-      for c in sglang vllm beellama ollama-agent; do
+      for c in sglang vllm beellama; do
         if docker inspect "$c" >/dev/null 2>&1; then
           any_existing="$c"
           break
@@ -784,89 +750,9 @@ healthcheck_and_restart() {
     log "models.yaml hash stored (first run, no existing containers, start OK)"
   fi
 
-  # Only check Ollama if it should be running (fallback mode)
-  local ollama_status
-  ollama_status=$(docker inspect -f '{{.State.Status}}' ollama-agent 2>/dev/null || echo "not_found")
-  if [ "$ollama_status" = "running" ]; then
-    log "  ✓ ollama-agent: running (fallback mode)"
-  elif [ "$ollama_status" != "not_found" ]; then
-    local sglang_st vllm_st
-    sglang_st=$(docker inspect -f '{{.State.Status}}' sglang 2>/dev/null || echo "not_found")
-    vllm_st=$(docker inspect -f '{{.State.Status}}' vllm 2>/dev/null || echo "not_found")
-    if [ "$sglang_st" != "running" ] && { [ "$vllm_st" != "running" ] || [ "$EXPERIMENTAL" -eq 0 ]; }; then
-      log "  ollama-agent: $ollama_status — restarting (SGLang+vLLM both down)..."
-      $DC -f /opt/scarlix/ai/ollama/docker-compose.yml up -d >> "$LOG_FILE" 2>&1 && log "  ✓ ollama-agent restarted" || log "  ✗ ollama-agent restart failed"
-    else
-      log "  ℹ ollama-agent: stopped (SGLang or vLLM running — not needed)"
-    fi
-  fi
-
-  # v18.8.3 P1 (P1-3): Check LiteLLM gateway health (was: not checked → if LiteLLM
-  #   crashed but engines were healthy, scarlix-mode ai said "healthy" but gateway
-  #   was down → clients couldn't reach unified API. Now: if LiteLLM container
-  #   exists but not running/unhealthy, restart it + wait_for_healthy.)
-  local litellm_status
-  litellm_status=$(docker inspect -f '{{.State.Status}}' litellm 2>/dev/null || echo "not_found")
-  if [ "$litellm_status" != "not_found" ]; then
-    if [ "$litellm_status" != "running" ]; then
-      log "  litellm: $litellm_status — restarting..."
-      $DC -f /opt/scarlix/ai/litellm/docker-compose.yml up -d >> "$LOG_FILE" 2>&1 && log "  ✓ litellm restarted" || log "  ✗ litellm restart failed"
-      wait_for_healthy "litellm" 60 http://127.0.0.1:4001/health/liveliness 2>/dev/null || true
-    else
-      local litellm_health
-      litellm_health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' litellm 2>/dev/null || echo "none")
-      if [ "$litellm_health" = "unhealthy" ]; then
-        log "  litellm: unhealthy — recreating..."
-        $DC -f /opt/scarlix/ai/litellm/docker-compose.yml up -d --force-recreate >> "$LOG_FILE" 2>&1 && log "  ✓ litellm recreated" || log "  ✗ litellm recreate failed"
-        wait_for_healthy "litellm" 60 http://127.0.0.1:4001/health/liveliness 2>/dev/null || true
-      else
-        log "  ✓ litellm: running ($litellm_health)"
-      fi
-    fi
-  fi
-
-  # v18.9.0 P1-04: Detect LiteLLM config change and restart if needed (was: config.yaml
-  #   regenerated but LiteLLM kept running with old config in memory → wrong routing)
-  # v18.9.1 P1-03: Fix missing-hash edge case (was: hash missing + LiteLLM running
-  #   → stored hash without recreate → stale config. Now: force recreate if hash
-  #   missing AND LiteLLM is running.)
-  # v18.9.1 P1-04: Unified into ensure_litellm_config_current() — called from
-  #   both healthcheck_and_restart() AND start_verified_ai() (was: only in
-  #   healthcheck → start_verified_ai could start LiteLLM with stale config.)
-  if [ -f /opt/scarlix/ai/litellm/config.yaml ]; then
-    local litellm_config_hash litellm_stored_hash
-    litellm_config_hash=$(sha256sum /opt/scarlix/ai/litellm/config.yaml 2>/dev/null | awk '{print $1}')
-    litellm_stored_hash=$(cat /var/lib/scarlix/litellm-config.sha256 2>/dev/null || echo "")
-
-    # Determine if LiteLLM is running
-    local litellm_running
-    litellm_running=$(docker inspect -f '{{.State.Status}}' litellm 2>/dev/null || echo "not_found")
-
-    if [ -n "$litellm_config_hash" ] && [ "$litellm_config_hash" != "$litellm_stored_hash" ]; then
-      # Config changed → force recreate
-      log "  litellm: config.yaml changed — restarting to load new routing config"
-      $DC -f /opt/scarlix/ai/litellm/docker-compose.yml up -d --force-recreate >> "$LOG_FILE" 2>&1
-      if wait_for_healthy "litellm" 60 http://127.0.0.1:4001/health/liveliness 2>/dev/null; then
-        atomic_write /var/lib/scarlix/litellm-config.sha256 "$litellm_config_hash" 2>/dev/null || true
-        log "  ✓ litellm restarted with new config"
-      else
-        log "  ✗ litellm not healthy after config restart"
-      fi
-    elif [ -n "$litellm_config_hash" ] && [ -z "$litellm_stored_hash" ] && [ "$litellm_running" = "running" ]; then
-      # v18.9.1 P1-03: Hash missing + LiteLLM running → force recreate (was: just store hash → stale config)
-      log "  litellm: no stored config hash but LiteLLM running — force recreate to verify config"
-      $DC -f /opt/scarlix/ai/litellm/docker-compose.yml up -d --force-recreate >> "$LOG_FILE" 2>&1
-      if wait_for_healthy "litellm" 60 http://127.0.0.1:4001/health/liveliness 2>/dev/null; then
-        atomic_write /var/lib/scarlix/litellm-config.sha256 "$litellm_config_hash" 2>/dev/null || true
-        log "  ✓ litellm recreated + config hash stored"
-      else
-        log "  ✗ litellm not healthy after recreate"
-      fi
-    elif [ -n "$litellm_config_hash" ] && [ -z "$litellm_stored_hash" ]; then
-      # First run — LiteLLM not running yet, store hash for future comparison
-      atomic_write /var/lib/scarlix/litellm-config.sha256 "$litellm_config_hash" 2>/dev/null || true
-    fi
-  fi
+  # v21.2: the OpenAI gateway lives in ScarliHQ (opt-in) — there is no
+  # gateway container to health-check, restart or config-hash here.
+  # Direct engine health above is the whole AI-mode contract.
 
   # v18.5.2 P1: Return 1 if no inference engine running (was: always implicit 0)
   local any_ok=0
@@ -875,7 +761,7 @@ healthcheck_and_restart() {
   #   counted as OK → "starting" means model still loading, not ready to serve →
   #   scarlix-mode ai returned SUCCESS but inference would fail. Now: only
   #   "healthy" OR "none"+running (no healthcheck configured) = OK.)
-  for c in sglang vllm beellama ollama-agent; do
+  for c in sglang vllm beellama; do
     st=$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo "not_found")
     [ "$st" = "not_found" ] && continue
     health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>/dev/null || echo "none")
@@ -907,14 +793,14 @@ start_verified_ai() {
   load_model_paths
 
   log "Starting verified AI path..."
-  local sglang_ok=0 vllm_ok=0 beellama_ok=0 ollama_ok=0
+  local sglang_ok=0 vllm_ok=0 beellama_ok=0
 
-  # SGLang (GPU0) — P0 v17.9.3: wait_for_healthy after up -d
+  # SGLang (T1, GPU0) — P0 v17.9.3: wait_for_healthy after up -d
   if check_model_exists "SGLang" "$SGLANG_MODEL_PATH"; then
     if $DC -f /opt/scarlix/ai/sglang/docker-compose.yml up -d >> "$LOG_FILE" 2>&1; then
       # P0 v17.9.3: Wait for healthy (up -d exit 0 ≠ model loaded)
       if wait_for_healthy "sglang" 300 http://127.0.0.1:30000/health; then
-        log "  ✓ SGLang (GPU0, healthy)"
+        log "  ✓ SGLang (T1, GPU0, healthy)"
         sglang_ok=1
       else
         log "  ✗ SGLang not healthy after 300s — will try fallback"
@@ -928,7 +814,7 @@ start_verified_ai() {
     log "  ⚠ SGLang model missing — skipping"
   fi
 
-  # vLLM (GPU1, TP=1) — only if .experimental
+  # vLLM (T1 profile, GPU1, TP=1) — only if .experimental
   # v19.2.12 F-02 (Deep Audit): single-GPU gate. On GPU_COUNT < 2 the base
   #   compose pins vLLM to device 1 which cannot exist — vLLM is skipped with
   #   a warning unless the operator explicitly opted into sharing GPU 0 via
@@ -962,13 +848,14 @@ start_verified_ai() {
   fi
 
   # P1 FIX v17.8: BeeLlama ONLY when SGLang+vLLM fail (was "always on" → wasted RAM)
+  # v21.2: BeeLlama (T2 CPU) is the LAST fallback — nothing starts after it.
   if [ "$sglang_ok" -eq 0 ] && [ "$vllm_ok" -eq 0 ]; then
-    log "  ⚠ SGLang + vLLM both failed — trying BeeLlama (CPU)"
+    log "  ⚠ SGLang + vLLM both failed — trying BeeLlama (T2 CPU, last fallback)"
     if check_model_exists "llama.cpp" "$LLAMACPP_MODEL_PATH"; then
       if $DC -f /opt/scarlix/ai/llamacpp/docker-compose.yml up -d >> "$LOG_FILE" 2>&1; then
         # v18.7 P1: Wait for healthy before setting ok (was: immediate ok=1)
         if wait_for_healthy "beellama" 120 http://127.0.0.1:11438/health; then
-          log "  ✓ BeeLlama (CPU, secondary fallback)"
+          log "  ✓ BeeLlama (T2 CPU, last fallback)"
           beellama_ok=1
         else
           log "  ✗ BeeLlama not healthy after 120s"
@@ -983,72 +870,17 @@ start_verified_ai() {
     log "  ℹ SGLang or vLLM running — BeeLlama skipped (saves RAM)"
   fi
 
-  # Ollama (CPU) — tertiary fallback (only if BeeLlama also failed)
-  if [ "$sglang_ok" -eq 0 ] && [ "$vllm_ok" -eq 0 ] && [ "$beellama_ok" -eq 0 ]; then
-    log "  ⚠ All engines failed — starting Ollama (qwen2.5:3b, tertiary fallback)"
-    if $DC -f /opt/scarlix/ai/ollama/docker-compose.yml up -d >> "$LOG_FILE" 2>&1; then
-      # v18.7 P1: Wait for healthy (was: immediate ok=1)
-      if wait_for_healthy "ollama-agent" 60 http://127.0.0.1:11435/api/tags; then
-        log "  ✓ Ollama (CPU, tertiary fallback)"
-        ollama_ok=1
-      else
-        log "  ✗ Ollama not healthy after 60s"
-      fi
-    else
-      log "  ✗ Ollama failed"
-    fi
-  else
-    log "  ℹ Primary engine running — Ollama skipped (saves RAM)"
-    # v18.5.2 P2: Don't set ollama_ok=1 (was: misleading — Ollama isn't running)
-  fi
-
   # v18.5 P1: Return non-zero if NO inference engine is healthy (was: always implicit 0).
   # This tells host-bridge the mode switch FAILED → retry/failed state triggers.
-  if [ "$sglang_ok" -eq 0 ] && [ "$vllm_ok" -eq 0 ] && [ "$beellama_ok" -eq 0 ] && [ "${ollama_ok:-0}" -eq 0 ]; then
+  if [ "$sglang_ok" -eq 0 ] && [ "$vllm_ok" -eq 0 ] && [ "$beellama_ok" -eq 0 ]; then
     log "ERROR: no inference engine healthy — mode switch FAILED"
     return 1
   fi
 
-  # v18.8.2 P1 (A-a): Start LiteLLM gateway as part of AI mode lifecycle (was:
-  #   LiteLLM was never started by scarlix-mode — doctor said "optional" + ručný
-  #   compose up. Now: if /opt/scarlix/ai/litellm/docker-compose.yml exists AND
-  #   /etc/scarlix/.env has LITELLM_MASTER_KEY, start LiteLLM on scarlix-net.
-  #   Fail-soft: if LiteLLM fails to start, AI mode still succeeds (direct backend
-  #   access works). LiteLLM is a unified gateway — clients can use either it OR
-  #   the backends directly.)
-  if [ -f /opt/scarlix/ai/litellm/docker-compose.yml ] && grep -q '^LITELLM_MASTER_KEY=' /etc/scarlix/.env 2>/dev/null; then
-    # v18.9.1 P1-04: Check if LiteLLM config changed before starting (was: only
-    #   checked in healthcheck_and_restart → start_verified_ai could start with stale config)
-    # v18.9.2 P1: Fix exit status check (was: if/else then separate `if [ $? -eq 0 ]`
-    #   → $? was from log() in else branch, not from docker compose → false success)
-    local litellm_cfg_hash litellm_cfg_stored litellm_up_rc
-    litellm_cfg_hash=$(sha256sum /opt/scarlix/ai/litellm/config.yaml 2>/dev/null | awk '{print $1}')
-    litellm_cfg_stored=$(cat /var/lib/scarlix/litellm-config.sha256 2>/dev/null || echo "")
-    if [ -n "$litellm_cfg_hash" ] && [ "$litellm_cfg_hash" != "$litellm_cfg_stored" ]; then
-      log "  LiteLLM config changed since last run — force recreate to load new routing"
-      $DC -f /opt/scarlix/ai/litellm/docker-compose.yml up -d --force-recreate >> "$LOG_FILE" 2>&1
-      litellm_up_rc=$?
-    else
-      log "Starting LiteLLM gateway (unified API on :4001)..."
-      $DC -f /opt/scarlix/ai/litellm/docker-compose.yml up -d >> "$LOG_FILE" 2>&1
-      litellm_up_rc=$?
-    fi
-    if [ "$litellm_up_rc" -eq 0 ]; then
-      # Wait for LiteLLM health (60s — LiteLLM starts fast, no model loading)
-      if wait_for_healthy "litellm" 60 http://127.0.0.1:4001/health/liveliness 2>/dev/null; then
-        # Store config hash after successful start
-        [ -n "$litellm_cfg_hash" ] && atomic_write /var/lib/scarlix/litellm-config.sha256 "$litellm_cfg_hash" 2>/dev/null || true
-        log "  ✓ LiteLLM gateway healthy (scarlix-default → backends)"
-      else
-        # Fail-soft: LiteLLM not healthy, but AI mode still succeeds
-        log "  ⚠ LiteLLM not healthy after 60s — gateway unavailable (direct backend access still works)"
-      fi
-    else
-      log "  ⚠ LiteLLM compose up failed — gateway unavailable (non-critical, direct backends OK)"
-    fi
-  else
-    log "  ℹ LiteLLM gateway skipped (no compose file or no LITELLM_MASTER_KEY in /etc/scarlix/.env)"
-  fi
+  # v21.2: the OpenAI gateway is an opt-in ScarliHQ surface
+  # (SCARLIHQ_GATEWAY_ENABLED + SCARLIHQ_GATEWAY_CONFIG, /v1/* on :8090).
+  # scarlix-mode does not start it — engines above are the whole stack.
+  log "  ℹ OpenAI gateway: ScarliHQ opt-in surface (/v1 on :8090) — not started by scarlix-mode"
 
   return 0
 }
@@ -1107,16 +939,13 @@ case "$MODE" in
     ;;
   stop)
     log "=== Stopping AI stack (keeping dashboard/infra) ==="
-    docker stop sglang vllm beellama ollama-agent litellm 2>/dev/null || true
+    docker stop sglang vllm beellama 2>/dev/null || true
+    stop_legacy_containers
     $DC -f /opt/scarlix/ai/sglang/docker-compose.yml stop >> "$LOG_FILE" 2>&1 || true
     $DC -f /opt/scarlix/ai/vllm/docker-compose.yml stop >> "$LOG_FILE" 2>&1 || true
     $DC -f /opt/scarlix/ai/llamacpp/docker-compose.yml stop >> "$LOG_FILE" 2>&1 || true
-    $DC -f /opt/scarlix/ai/ollama/docker-compose.yml stop >> "$LOG_FILE" 2>&1 || true
-    # v18.8.3 P1 (L-a): Stop LiteLLM gateway (was: missing → gateway stayed open
-    #   with no backends → clients got connection errors instead of clean shutdown)
-    $DC -f /opt/scarlix/ai/litellm/docker-compose.yml stop >> "$LOG_FILE" 2>&1 || true
     echo "stopped" | tee "$STATE_FILE" >/dev/null
-    log "AI stack + LiteLLM gateway stopped. Dashboard/infra still running. Run 'scarlix-mode ai' to restart."
+    log "AI stack stopped. Dashboard/infra still running (the opt-in ScarliHQ gateway has no backends until 'scarlix-mode ai')."
     ;;
   game)
     # v18.7.7 P0: Stale-state repair (was: `[[ "$CURRENT_MODE" = "game" ]] && exit 0`
@@ -1369,7 +1198,7 @@ case "$MODE" in
     echo "  SGLang: $(docker inspect -f '{{.State.Status}}' sglang 2>/dev/null || echo 'not running')"
     [ "$EXPERIMENTAL" -eq 1 ] && echo "  vLLM: $(docker inspect -f '{{.State.Status}}' vllm 2>/dev/null || echo 'not running')"
     echo "  BeeLlama: $(docker inspect -f '{{.State.Status}}' beellama 2>/dev/null || echo 'not running')"
-    echo "  Ollama: $(docker inspect -f '{{.State.Status}}' ollama-agent 2>/dev/null || echo 'not running')"
+    echo "  Gateway: ScarliHQ opt-in (/v1 on :8090 when SCARLIHQ_GATEWAY_ENABLED=true)"
     echo ""
     echo "Models:"
     [ -f "$MODELS_YAML" ] && echo "  Config: $MODELS_YAML" || echo "  Config: NOT FOUND"
@@ -1388,7 +1217,7 @@ case "$MODE" in
   *)
     echo "Usage: scarlix-mode {ai|stop|game|creative|turbo|offline|tv|status|vram}"
     echo ""
-    echo "  ai       — Verified AI path (SGLang + vLLM + BeeLlama + Ollama fallback)"
+    echo "  ai       — Verified AI path (SGLang T1 → vLLM profile → BeeLlama T2 CPU fallback)"
     echo "  stop     — Stop AI stack (no healthcheck restart)"
     echo "  turbo    — Max throughput"
     echo "  offline  — BeeLlama CPU only"
