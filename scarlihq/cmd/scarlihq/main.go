@@ -920,7 +920,7 @@ func main() {
 		}
 		memHandler := &memory.Handler{Svc: svc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
 		memHandler.RegisterRoutes(mux)
-		log.Printf("Memory enabled (/api/memory/records|recall|approve|forget|capture|consolidate|index|export — vault %s, index=%v embedder=%v qmd=%v; sensitive records pending approval, per-profile isolation, audit without content)", vaultDir, svc.Index != nil, svc.Embedder != nil, svc.Lexical != nil)
+		log.Printf("Memory enabled (ScarliNote UI /scarlinote, /api/memory/records|recall|approve|forget|capture|consolidate|index|export — vault %s, index=%v embedder=%v qmd=%v; sensitive records pending approval, per-profile isolation, audit without content)", vaultDir, svc.Index != nil, svc.Embedder != nil, svc.Lexical != nil)
 	} else {
 		log.Printf("Memory core disabled; set SCARLIHQ_MEMORY_ENABLED=true + SCARLIHQ_MEMORY_VAULT=<path> to enable (/api/memory/* — v21.3 slice A)")
 	}
