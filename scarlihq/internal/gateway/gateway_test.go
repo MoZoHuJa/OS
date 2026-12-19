@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/profiles"
 )
 
@@ -83,16 +84,29 @@ func config(t1URL, t2URL string) *Config {
 		},
 		Models: []Model{
 			{ID: "scarlix-default", Tier: Tier1, BackendModel: "Qwen3-14B-AWQ",
-				FallbackTier: Tier2, FallbackModel: "Qwen3-14B-Q4_K_M.gguf", Manifest: manifest()},
-			{ID: "scarlix-embed", Kind: "embedding", Tier: Tier2, BackendModel: "embed.gguf", Manifest: manifest()},
+				FallbackTier: Tier2, FallbackModel: "Qwen3-14B-Q4_K_M.gguf",
+				ManifestID: "qwen3-14b-awq", FallbackManifestID: "qwen3-14b-gguf", Manifest: manifest()},
+			{ID: "scarlix-embed", Kind: "embedding", Tier: Tier2, BackendModel: "embed.gguf",
+				ManifestID: "embed-model", Manifest: manifest()},
 			{ID: "scarlix-ssd", Tier: Tier3, BackendModel: "moe-ssd"},
 		},
 	}
 }
 
+// verifiedGate is the slice-B test double: every referenced manifest
+// is production-eligible and byte-verified, identity matching the
+// inline declaration, engines covering both production tiers.
+func verifiedGate(string) modelmeta.GateResult {
+	return modelmeta.GateResult{
+		Status: modelmeta.StatusVerified, Source: "hf:Qwen/Qwen3-14B-AWQ",
+		Revision: "rev1", License: "Apache-2.0", CheckpointSHA256: testSHA,
+		SupportedBackends: []string{"sglang", "vllm", "beellama", "llamacpp"},
+	}
+}
+
 func newGateway(t *testing.T, cfg *Config, auth *profiles.Authenticator, ledger *profiles.BudgetLedger, sink *auditSink) *httptest.Server {
 	t.Helper()
-	h, err := New(cfg, Deps{Auth: auth, Limiter: authlimit.New(), Budget: ledger, Audit: sink.add})
+	h, err := New(cfg, Deps{Auth: auth, Limiter: authlimit.New(), Budget: ledger, Audit: sink.add, ManifestGate: verifiedGate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +460,8 @@ func TestConfigValidation(t *testing.T) {
 			c.Tiers[Tier3] = tier
 		}, "experimental"},
 		{"fallback to t3", func(c *Config) { c.Models[0].FallbackTier = Tier3 }, "fallback"},
-		{"missing manifest", func(c *Config) { c.Models[0].Manifest = nil }, "manifest"},
+		{"missing manifest_id", func(c *Config) { c.Models[0].ManifestID = "" }, "manifest_id"},
+		{"missing fallback_manifest_id", func(c *Config) { c.Models[0].FallbackManifestID = "" }, "fallback_manifest_id"},
 		{"bad sha", func(c *Config) { c.Models[0].Manifest.SHA256 = "xyz" }, "sha256"},
 		{"unknown tier", func(c *Config) { c.Tiers["t9"] = Tier{Engine: "sglang", BaseURL: "http://127.0.0.1:1"} }, "closed 2+1"},
 		{"wrong engine", func(c *Config) {
@@ -467,5 +482,132 @@ func TestConfigValidation(t *testing.T) {
 	_ = os.WriteFile(path, []byte(`{"schema":"scarlix.gateway/v1","tiers":{},"models":[],"bogus":1}`), 0o600)
 	if _, err := LoadConfig(path); err == nil {
 		t.Fatal("unknown config field accepted")
+	}
+}
+
+// Slice B: an unverified production model is neither offered in
+// /v1/models nor routed; the refusal is named and audited, and the
+// backend is never touched.
+func TestManifestGate_UnverifiedRefusedAndNotOffered(t *testing.T) {
+	auth, ledger := testEnv(t, 100000)
+	var t1Hits, t2Hits atomic.Int32
+	t1 := chatBackend(t, &t1Hits, nil)
+	t2 := chatBackend(t, &t2Hits, nil)
+	sink := &auditSink{}
+	h, err := New(config(t1.URL, t2.URL), Deps{
+		Auth: auth, Limiter: authlimit.New(), Budget: ledger, Audit: sink.add,
+		ManifestGate: func(id string) modelmeta.GateResult {
+			return modelmeta.GateResult{Status: modelmeta.StatusUnverified,
+				Reason: "no artifact verification recorded"}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	status, body := post(t, srv, "/v1/chat/completions", zmorKey,
+		`{"model":"scarlix-default","messages":[{"role":"user","content":"ahoj"}]}`)
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, "model_manifest_unverified") {
+		t.Fatalf("status=%d body=%s, want 503 model_manifest_unverified", status, body)
+	}
+	if t1Hits.Load() != 0 || t2Hits.Load() != 0 {
+		t.Fatalf("backend touched for unverified model: t1=%d t2=%d", t1Hits.Load(), t2Hits.Load())
+	}
+	if rec := sink.last(); rec.Outcome != "model_manifest_unverified" || rec.Decision != "refused" {
+		t.Errorf("audit=%+v", rec)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+zmorKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(data), "scarlix-default") || strings.Contains(string(data), "scarlix-embed") {
+		t.Errorf("unverified models offered: %s", data)
+	}
+}
+
+// Slice B: nil gate fails closed; inline declaration disagreeing
+// with the manifest refuses; unverified fallback is dropped (no
+// failover to unverified bytes) while the verified primary serves.
+func TestManifestGate_NilInlineMismatchAndFallbackDrop(t *testing.T) {
+	auth, ledger := testEnv(t, 100000)
+	var t1Hits, t2Hits atomic.Int32
+	t1 := chatBackend(t, &t1Hits, nil)
+	t2 := chatBackend(t, &t2Hits, nil)
+	chat := `{"model":"scarlix-default","messages":[{"role":"user","content":"ahoj"}]}`
+
+	// Nil gate.
+	sink := &auditSink{}
+	h, err := New(config(t1.URL, t2.URL), Deps{Auth: auth, Limiter: authlimit.New(), Budget: ledger, Audit: sink.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	srv := httptest.NewServer(mux)
+	status, _ := post(t, srv, "/v1/chat/completions", zmorKey, chat)
+	srv.Close()
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("nil gate status=%d, want 503 fail-closed", status)
+	}
+
+	// Inline mismatch.
+	h, err = New(config(t1.URL, t2.URL), Deps{
+		Auth: auth, Limiter: authlimit.New(), Budget: ledger, Audit: sink.add,
+		ManifestGate: func(string) modelmeta.GateResult {
+			g := verifiedGate("")
+			g.Revision = "other-rev"
+			return g
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux = http.NewServeMux()
+	h.RegisterRoutes(mux)
+	srv = httptest.NewServer(mux)
+	status, body := post(t, srv, "/v1/chat/completions", zmorKey, chat)
+	srv.Close()
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, "disagrees") {
+		t.Fatalf("inline mismatch status=%d body=%s", status, body)
+	}
+
+	// Primary verified, fallback unverified, primary backend down:
+	// no failover to unverified fallback bytes.
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(down.Close)
+	h, err = New(config(down.URL, t2.URL), Deps{
+		Auth: auth, Limiter: authlimit.New(), Budget: ledger, Audit: sink.add,
+		ManifestGate: func(id string) modelmeta.GateResult {
+			if id == "qwen3-14b-gguf" {
+				return modelmeta.GateResult{Status: modelmeta.StatusMismatch, Reason: "file mismatch"}
+			}
+			return verifiedGate(id)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux = http.NewServeMux()
+	h.RegisterRoutes(mux)
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	before := t2Hits.Load()
+	status, _ = post(t, srv, "/v1/chat/completions", zmorKey, chat)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status=%d, want 502 (primary down, fallback unverified)", status)
+	}
+	if t2Hits.Load() != before {
+		t.Fatal("failover landed on unverified fallback weights")
 	}
 }
