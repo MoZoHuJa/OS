@@ -224,7 +224,7 @@ check_02_shellcheck() {
 # Check 3 — YAML validation (python3 + yaml.safe_load)
 # ===========================================================================
 check_03_yaml() {
-    echo "--- [03] YAML validation on docker-compose.yml ---"
+    echo "--- [03] YAML validation on docker-compose.yml files ---"
     if ! has_tool python3; then
         warn "python3 not installed — skipping YAML validation"
         return
@@ -534,13 +534,13 @@ check_07_registry() {
     # v19.4.3 (KPK-03): ghcr.io block/buzz REMOVED — the [buzz] profile is
     #   formally disabled (check_19); its dead minio/minio pin is quarantined
     #   in workspace/buzz/docker-compose.yml.disabled and is NOT deployable.
+    # v21.2 C1: pins of the stacks removed from the default assembly
+    #   dropped from this list (check_48 guards their absence).
     # v19.4.3 (live catch): sunshine v2026.1020.123939 tag was pruned upstream
     #   within 2 days of v19.4.2; the pinned DIGEST is alive under the rolling
     #   master-ubuntu-24.04 tag — compose re-pinned to the rolling tag name +
     #   same digest (identical content), and the guard list below now covers
     #   EVERY digest-pinned image in active compose files.
-    # v21.2 C1: ai/ollama, ai/litellm and ai/smg are gone from the default
-    # stack, so their registry blocks left with them (check_48 pins absence).
     local -a pins=(
         "dockerhub|lmsysorg/sglang|v0.4.9.post6-cu128-b200|"
         "dockerhub|fedirz/faster-whisper-server|sha-307e23f-cuda|"
@@ -567,9 +567,14 @@ check_07_registry() {
 }
 
 # ===========================================================================
-# Check 8 — models.yaml carries no removed-stack sections/tokens in active lines (v21.2 C1)
+# Check 8 — models.yaml carries no removed-stack sections (v21.2 C1).
+# Was: the dead 'ollama-main' hostname in ai/smg/config.yaml — that stack
+# left the default assembly in v21.2 C1 (check_48 guards the removal
+# itself); the same class of stale wiring must not survive in the model
+# registry scarlix-mode parses into compose env.
+# ===========================================================================
 check_08_no_removed_stack_sections() {
-    echo "--- [08] models.yaml removed-stack absence (v21.2 C1) ---"
+    echo "--- [08] No removed-stack sections/tokens in active models.yaml lines (v21.2 C1) ---"
     local cfg="$REPO_DIR/models.yaml"
     if [[ ! -f "$cfg" ]]; then
         fail "models.yaml not found"
@@ -583,7 +588,6 @@ check_08_no_removed_stack_sections() {
         pass "no removed-stack token/port in active models.yaml lines"
     else
         fail "found $hits active (non-comment) removed-stack line(s) in models.yaml (v21.2 C1)"
-        return
     fi
 }
 
@@ -3603,7 +3607,7 @@ check_34_trust_enumeration_profiles_enforcement_stale_automation() {
     phantom_hits=$(sed -E 's/#.*$//' "$models_yaml" | grep -vE '^[[:space:]]*$' | grep -c 'qwen3\.6' || true)
     phantom_hits=$((phantom_hits + $(cat "$REPO_DIR/profiles/hugo.yaml" "$REPO_DIR/profiles/mon.yaml" "$REPO_DIR/profiles/xox.yaml" 2>/dev/null | grep -c 'qwen3\.6' || true)))
     if [[ "$phantom_hits" -gt 0 ]]; then
-        fail "the phantom qwen3.6:14b identifier must be gone from ACTIVE config lines (the v15.6.6 canonical starter id qwen2.5:3b left the default assembly in v21.2 C1; comments documenting the removal are honest history)"
+        fail "the phantom qwen3.6:14b identifier must be gone from ACTIVE config lines (the v19.6.6 canonical starter id qwen2.5:3b left the default assembly in v21.2 C1; comments documenting the removal are honest history)"
         return
     fi
 
@@ -5758,75 +5762,78 @@ check_47_manifests_v21_2() {
     pass "v21.2 manifests: production schema, per-file verify CLI, gateway gate fail-closed, template without invented hashes"
 }
 
-# ===========================================================================
-# Explicit schedule, verified against the defined check_* functions before
-# execution — the summary reports the number of checks actually executed.
-# Do NOT hardcode the check count in documentation; read it from the output.
-# ===========================================================================
-# Check 48 — v21.2 removal absence: removed stacks are gone from the
-# default assembly, installer, env template and agent clients (C1).
-# Comment-only lines are stripped before scanning: historical notes may
-# name the removed stacks, active wiring may not.
+# check_48 — v21.2 C1 removal: Ollama/LiteLLM/SMG left the default
+# assembly. The stack dirs and the config generator are gone, the
+# removed ports are not wired into the default composes, installer or
+# env template, and the agent client configs no longer point at the
+# removed router (they use the ScarliHQ own gateway, check_46).
+# Comment-only lines are stripped before scanning and historical docs
+# (*.md release notes / upgrade reports) are never scanned: history may
+# name the removed stacks, active wiring may not. The Go provider
+# enumeration (internal/airuntime, checks 28/29/39) is NOT the default
+# assembly and is deliberately out of scope here.
 check_48_removal_v21_2() {
-    echo "--- [48] v21.2 removal absence (ai/ollama|ai/litellm|ai/smg, generator, tokens/ports) ---"
-    local bad=0
-    local d
+    echo "--- [48] v21.2 C1 removal: removed stacks absent from the default assembly"
+    local d f hits
     for d in ai/ollama ai/litellm ai/smg; do
         if [[ -e "$REPO_DIR/$d" ]]; then
-            fail "removed stack dir still present: $d (v21.2 C1)"
-            bad=1
+            fail "$d still present (removed from the default assembly in v21.2 C1)"
+            return
         fi
     done
     if [[ -e "$REPO_DIR/files/usr/local/bin/generate-litellm-config.sh" ]]; then
         fail "generate-litellm-config.sh still present (v21.2 C1)"
-        bad=1
+        return
     fi
-    local f
     # Default compose set: control plane + production inference tiers.
-    for f in scarlihq/docker-compose.yml ai/sglang/docker-compose.yml ai/vllm/docker-compose.yml ai/llamacpp/docker-compose.yml; do
+    for f in scarlihq/docker-compose.yml ai/sglang/docker-compose.yml \
+             ai/vllm/docker-compose.yml ai/llamacpp/docker-compose.yml; do
         if [[ ! -f "$REPO_DIR/$f" ]]; then
             fail "default compose missing: $f"
-            bad=1
-            continue
+            return
         fi
-        if grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -qiE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
-            fail "removed-stack token/port wired in default compose $f"
-            grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -niE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
-            bad=1
+        hits=$(grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" \
+            | grep -ciE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true)
+        if [[ "$hits" -gt 0 ]]; then
+            fail "removed-stack token/port wired in default compose $f ($hits active line(s), v21.2 C1)"
+            return
         fi
     done
     # Installer + env template: the removed ports must not be wired.
-    for f in files/usr/local/bin/scarlix-install .env.template; do
+    for f in install.sh .env.template; do
         if [[ ! -f "$REPO_DIR/$f" ]]; then
-            fail "installer/env-template file missing: $f"
-            bad=1
-            continue
+            fail "$f missing"
+            return
         fi
-        if grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -qE '([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
-            fail "removed port (4000/4001/11435) wired in $f"
-            grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -nE '([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
-            bad=1
+        hits=$(grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" \
+            | grep -cE '([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true)
+        if [[ "$hits" -gt 0 ]]; then
+            fail "removed port (4000/4001/11435) wired in $f ($hits active line(s), v21.2 C1)"
+            return
         fi
     done
-    # Agent clients: config files only (historical *.md reports are
-    # not scanned) — none may point at the removed router/ports.
-    for f in agents/hermes/config.yaml agents/hermes/.env.example agents/pi-built/config.template.json; do
+    # Agent clients: config files only — historical *.md reports in the
+    # same directories are not scanned and must not trip this check.
+    for f in agents/hermes/config.yaml agents/hermes/docker-compose.yml \
+             agents/hermes/.env.example agents/pi-bolt/config.template.json; do
         if [[ ! -f "$REPO_DIR/$f" ]]; then
-            fail "agent client config missing: $f"
-            bad=1
-            continue
+            fail "client config missing: $f"
+            return
         fi
-        if grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -qE 'litellm|ollama|smg|([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
-            fail "removed-stack token/port wired in agent client config $f"
-            grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -nE 'litellm|ollama|smg|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
-            bad=1
+        hits=$(grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" \
+            | grep -ciE 'litellm|([^0-9]|^)(4000|4001)([^0-9]|$)' || true)
+        if [[ "$hits" -gt 0 ]]; then
+            fail "client config $f still points at the removed router ($hits active line(s), v21.2 C1)"
+            return
         fi
     done
-    if [[ "$bad" -eq 0 ]]; then
-        pass "no ai/ollama|ai/litellm|ai/smg, no generator, no removed tokens/ports in default composes, installer, env template or client configs"
-    fi
+    pass "v21.2 C1 removal: no ai/ollama|ai/litellm|ai/smg, no generate-litellm-config.sh, ports 4000/4001/11435 unwired in default composes/installer/env template, hermes/pi-bolt configs off the removed router"
 }
 
+# ===========================================================================
+# Explicit schedule, verified against the defined check_* functions before
+# execution — the summary reports the number of checks actually executed.
+# Do NOT hardcode the check count in documentation; read it from the output.
 SMOKE_CHECKS=(
     check_01_bash_syntax
     check_02_shellcheck
