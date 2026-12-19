@@ -35,6 +35,13 @@ bash iso/validate-profile.sh
   with hash verification, slice C).
 - **Version from `../VERSION`** so the ISO label can never drift from the
   release it was built from.
+- **Enable symlink + exec bits are made at build time**, not stored in
+  git: `airootfs/root/customize_airootfs.sh` (the standard mkarchiso
+  chroot hook) creates the `multi-user.target.wants` symlink and sets
+  `0755` on `scarlix-first-run`; `profiledef.sh` `file_permissions`
+  pins the same modes. The upload path used for this repository cannot
+  represent git modes `120000`/`100755`, so nothing in the profile may
+  rely on them. `validate-profile.sh` is likewise invoked via `bash`.
 - **First-run is a skeleton**: a run-once unit that writes a local
   hardware report and nothing else. Accounts, tokens, network setup and
   the wizard are slice C.
