@@ -56,9 +56,8 @@
 
 
 > **Working AI Path**: model-aware, fail-hard, healthcheck + fallback.
-> **Verified**: SGLang (GPU0, --disable-flashinfer) + vLLM (GPU1, TP=1, experimental) + BeeLlama (CPU) + Ollama (CPU tertiary fallback).
-> **LiteLLM Gateway** (v19.0.0+): unified OpenAI-compatible API on :4001. Uses a **simplified 3-tier fallback** (SGLang → Ollama → BeeLlama) for external clients — vLLM excluded because it's experimental (.experimental only). scarlix-mode's direct AI path keeps the full 4-tier including vLLM.
-
+> **Inference** (v21.2, 2+1 tiers): T1 SGLang (GPU0, --disable-flashinfer), vLLM is the alternative T1 profile (GPU1, TP=1, experimental only); T2 BeeLlama (llama.cpp, CPU); T3 InferSSD (**experimental only** — registered, but production routing refuses it).
+> **ScarliHQ gateway** (v21.2): ScarLiXoS's own OpenAI-compatible API on `http://127.0.0.1:8090/v1` (inside ScarliHQ — opt-in via `SCARLIHQ_GATEWAY_ENABLED=true` + `SCARLIHQ_GATEWAY_CONFIG`; disabled, `/v1/*` does not exist). Enforced monthly budget ledger, model alias `scarlix-default` preserved, fallback T1 → T2 only before the first response byte. Ollama/LiteLLM/SMG are no longer in the default stack in v21.2 — see the migration guide: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md).
 **Version:** v20.0.1 (Unified Production Control Plane — Compute Fabric Phase 6 (roadmap §10): authenticated node enrollment/identity/rotation/quarantine, the observational fabric registry + reconciliation engine, the network-aware deterministic multi-node planner, the narrow typed node-agent boundary, and the control-plane admin/agent HTTP surfaces; node-tagged admission (the authenticated multi-node execution path closing the v19.9.0 residual), the PRODUCTION FabricLedgerViewProvider wiring (real reconciliation decisions), GET /api/compute/resources (the observed/estimated/reserved/allocatable/unknown/stale label contract — roadmap §10.2's DoD row as a machine-readable surface) + GET /api/controlplane (the §10.1 capability census with honest states), and the operator runbook with the single-node/multi-node/KPK-06 acceptance matrices (docs/OPERATOR_RUNBOOK_v20.0.0.md — §10.3); the single authoritative reservation ledger stands — the node tag is its routing key, never a second store (§9.5 by construction); Tailscale is transport, NEVER authorization (§9.2)) | **Branding:** Obsidian Lattice | **Base:** EndeavourOS (Arch) | **License:** MIT
 
 ### 📑 Changelog Index (v19.6.x / v19.5.x / v19.4.x / v19.3.x / v19.2.x)
@@ -3427,6 +3426,11 @@ sudo grub-set-default 1 && sudo reboot   # boot LTS kernel
 
 ---
 
+> **Historical snapshot (v17.9.8)** — the tree below documents that release,
+> not the current layout. In particular `ai/ollama/` (and the later
+> `ai/litellm/` / `ai/smg/`) no longer exist: they were removed from the
+> default stack in v21.2 (see [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md)).
+>
 ## 📁 File Layout (v17.9.8)
 
 ```
@@ -3480,7 +3484,7 @@ OS/
 
 ---
 
-## 🏗️ Verified AI Path (v17.9.8)
+## 🏗️ Inference Path (v21.2 — 2+1 tiers + own gateway)
 
 ```
 GPU 0: RTX 5060 Ti 16GB (Blackwell sm_120)
@@ -3492,16 +3496,31 @@ GPU 1: RTX 4060 Ti 16GB (Ada sm_89)
 CPU:
 └── Tier-4: llama.cpp (official image, q4_0 KV cache, 32k context)
 
-Fallback (always ready):
-└── Ollama 0.5.4 + qwen2.5:3b (starter model auto-downloaded)
+Clients (Hermes, pi-bolt, OpenAI-compatible tools)
+    └── ScarliHQ gateway http://127.0.0.1:8090/v1 (opt-in, per-profile keys)
+    ├── T1: SGLang (GPU 0, --disable-flashinfer)
+    ├── T1 alternative: vLLM profile (GPU 1, TP=1, experimental only)
+    ├── T2: BeeLlama (llama.cpp, CPU, GGUF) — offline fallback
+    └── T3: InferSSD — EXPERIMENTAL only; production routing refuses it
 ```
 
+There is no Ollama/LiteLLM/SMG in the default stack any more (removed in
+v21.2; the :4000 / :4001 / :11435 endpoints are gone — migration
+guide: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md)). The PRODUCTION
+inference path is ScarliHQ's own gateway at `http://127.0.0.1:8090/v1`
+(`SCARLIHQ_GATEWAY_ENABLED=true` and a valid `scarlix.gateway/v1` config
+in `SCARLIHQ_GATEWAY_CONFIG`); disabled, the `/v1/*` surface does not exist.
+`scarlix-default` is preserved; authentication is per-profile
+(no shared master key) and the ScarliHQ budget ledger is the source of
+truth for monthly token budgets.
+
 ### 🔄 Fallback Chain
-1. `scarlix-mode ai` → SGLang (+ vLLM if `.experimental`)
-2. SGLang unhealthy after 300s → `docker stop sglang` → try vLLM
-3. vLLM unhealthy after 300s → `docker stop vllm` → try BeeLlama (CPU)
-4. BeeLlama fails → Ollama (qwen2.5:3b, always ready)
-5. Re-run `scarlix-mode ai` → healthchecks + restarts unhealthy
+1. `scarlix-mode ai` → T1 SGLang (vLLM profile if `--experimental`)
+2. Gateway request on `scarlix-default` → T1; on transport error / backend
+   5xx **before the first response byte** → T2 BeeLlama (CPU). A stream
+   already started is never silently restarted on another tier.
+3. T3 InferSSD is never a production fallback (experimental, refused).
+4. Re-run `scarlix-mode ai` → healthchecks + restarts unhealthy tiers.
 
 ### ScarliHQ Dashboard (:8090)
 Host-bridge architecture: dashboard reads JSON status, writes desired-mode. No privileged host access.
