@@ -225,7 +225,7 @@ type storageAllocatableView struct {
 // with observed capacity or verified bytes).
 type modelEstimateView struct {
 	ModelID string `json:"model_id"`
-	// ManifestStatus — "declared" | "none" | "invalid:<path>" (the
+	// ManifestStatus — "declared" | "verified" | "missing" | "mismatch" | "none" | "invalid:<path>" (the
 	// provenance of the estimate itself).
 	ManifestStatus string `json:"manifest_status"`
 	// PlacementEligible — metadata completeness ONLY (eligible ≠ the
