@@ -1,15 +1,15 @@
 # SCARLIX OS v19 — Hardware Requirements
 
-> v19.0.3: Updated header from v12 (specs unchanged; OS base Ubuntu -> EndeavourOS/Arch, inference stack evolved to 4-tier SGLang+vLLM+BeeLlama+Ollama).
+> v19.0.3: Updated header from v12 (specs unchanged; OS base Ubuntu -> EndeavourOS/Arch). v21.2: inference is 2+1 tiers (T1 SGLang / vLLM profile, T2 BeeLlama, T3 InferSSD experimental) behind the opt-in ScarliHQ gateway `/v1` on :8090; Ollama/LiteLLM/SMG removed — see `docs/MIGRATION-v21.2-gateway.md`.
 
 ## Main Server (AI Brain + Gaming)
 
 | Component | Specification | Purpose |
 |-----------|--------------|---------|
 | CPU | AMD Ryzen 7 7700X (8C/16T) | Docker, scarlix-mode, transcoding |
-| RAM | 64 GB DDR5-5600 (2×32) | SGLang + Ollama + Buzz + cache |
+| RAM | 64 GB DDR5-5600 (2×32) | SGLang + BeeLlama (CPU tier) + Buzz + cache |
 | GPU 0 | NVIDIA RTX 5060 Ti 16 GB (Blackwell) | SGLang inference (primary) |
-| GPU 1 | NVIDIA RTX 4060 Ti 16 GB (Ada) | Ollama concurrent + Whisper |
+| GPU 1 | NVIDIA RTX 4060 Ti 16 GB (Ada) | vLLM T1 profile (`.experimental`) + Whisper |
 | Storage | 2TB NVMe Gen4 (sys) + 4TB NVMe (data) + 8TB HDD (backup) | LVM snapshots |
 | Network | 2.5 GbE + WiFi 6E | Headscale LAN |
 | PSU | 850W 80+ Gold (ATX 3.0) | 2× GPU |

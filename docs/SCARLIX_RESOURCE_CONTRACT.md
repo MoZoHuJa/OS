@@ -1,5 +1,13 @@
 # SCARLIX OS v19.1.0 — Resource Contract v1
 
+> ⚠️ **Historical snapshot — last valid for v19.1.0.** This document
+> predates the v21.2 removal of Ollama/LiteLLM/SMG from the default stack
+> (own opt-in ScarliHQ gateway `/v1` on :8090, 2+1 tiers; migration:
+> `docs/MIGRATION-v21.2-gateway.md`). Values below describe the version
+> named in the header, not the current system; the canonical current
+> architecture is `docs/architecture/SCARLIXOS_CURRENT_ARCHITECTURE.md`.
+>
+
 > Purpose: Single source of truth for the **Resource Contract v1** — the
 > canonical schema for compute resource **requests** that agents submit to
 > the (future) scheduler. Introduced in v19.1.0 (ScaRgeN master guide §10).

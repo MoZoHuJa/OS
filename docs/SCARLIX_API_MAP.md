@@ -1,5 +1,13 @@
 # SCARLIX OS v19.2.9 — API Map
 
+> ⚠️ **Historical snapshot — last valid for v19.2.9.** This document
+> predates the v21.2 removal of Ollama/LiteLLM/SMG from the default stack
+> (own opt-in ScarliHQ gateway `/v1` on :8090, 2+1 tiers; migration:
+> `docs/MIGRATION-v21.2-gateway.md`). Values below describe the version
+> named in the header, not the current system; the canonical current
+> architecture is `docs/architecture/SCARLIXOS_CURRENT_ARCHITECTURE.md`.
+>
+
 > Purpose: Every HTTP / WebSocket / JSON-RPC endpoint exposed by the v19.0.6 stack — ScarliHQ REST + WS + MCP, plus the four inference backends and the two gateways. Method, path, auth, purpose, and source line. All values cited from files on branch `fix-v19.0.6`.
 
 ## ScarliHQ REST API (`127.0.0.1:8090`)

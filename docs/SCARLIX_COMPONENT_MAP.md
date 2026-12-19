@@ -1,5 +1,13 @@
 # SCARLIX OS v19.2.9 — Component Map
 
+> ⚠️ **Historical snapshot — last valid for v19.2.9.** This document
+> predates the v21.2 removal of Ollama/LiteLLM/SMG from the default stack
+> (own opt-in ScarliHQ gateway `/v1` on :8090, 2+1 tiers; migration:
+> `docs/MIGRATION-v21.2-gateway.md`). Values below describe the version
+> named in the header, not the current system; the canonical current
+> architecture is `docs/architecture/SCARLIXOS_CURRENT_ARCHITECTURE.md`.
+>
+
 > Purpose: Catalog every component shipped by the v19.0.6 tree — what it is, where it lives, what it reads, what it writes. Sourced by direct file read on branch `fix-v19.0.6`.
 
 ## ScarliHQ (Go) — the dashboard control plane
