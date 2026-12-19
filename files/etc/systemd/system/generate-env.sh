@@ -85,7 +85,6 @@ else
 fi
 
 # Add missing keys (only if not already in file)
-gen_if_missing "SMG_MASTER_KEY" "sk-scarlix-$(openssl rand -hex 16)" >> "$SECRETS_TMP"
 gen_if_missing "TELEGRAM_BOT_TOKEN" "${TELEGRAM_BOT_TOKEN:-}" >> "$SECRETS_TMP"
 gen_if_missing "TELEGRAM_ZMOR_CHAT_ID" "${TELEGRAM_ZMOR_CHAT_ID:-}" >> "$SECRETS_TMP"
 gen_if_missing "POSTGRES_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
@@ -106,7 +105,6 @@ gen_if_missing "JWT_SECRET" "$(openssl rand -hex 32)" >> "$SECRETS_TMP"
 gen_if_missing "STORAGE_ENCRYPTION_KEY" "$(openssl rand -hex 32)" >> "$SECRETS_TMP"
 gen_if_missing "STEAM_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
 gen_if_missing "SCARLIHQ_TOKEN" "$(openssl rand -hex 32)" >> "$SECRETS_TMP"
-gen_if_missing "LITELLM_MASTER_KEY" "sk-scarlix-$(openssl rand -hex 32)" >> "$SECRETS_TMP"
 # v19.6.7 (KPK-19.6.6-P2-03): the media-tools conversion surface's OWN
 # bearer token — fail-closed server-side (without it /convert answers
 # 503 and stays closed). Generated like every other secret, never printed.
@@ -145,7 +143,6 @@ if [ -n "${TELEGRAM_ZMOR_CHAT_ID:-}" ]; then
 fi
 
 # v18.9.5 P2-02: Validate required secrets have non-empty values (was: empty key accepted)
-REQUIRED_KEYS="SCARLIHQ_TOKEN LITELLM_MASTER_KEY SMG_MASTER_KEY RESTIC_PASSWORD"
 for rkey in $REQUIRED_KEYS; do
   rval=$(grep "^${rkey}=" "$SECRETS_TMP" 2>/dev/null | cut -d= -f2- || echo "")
   if [ -z "$rval" ]; then
@@ -189,7 +186,5 @@ chmod 600 "$SECRETS_TMP" || { rm -f "$SECRETS_TMP"; exit 1; }
 chown root:root "$SECRETS_TMP" || { rm -f "$SECRETS_TMP"; exit 1; }
 mv -f "$SECRETS_TMP" "$ENV_FILE" || { rm -f "$SECRETS_TMP"; exit 1; }
 
-echo "SMG_MASTER_KEY: generated (in /etc/scarlix/.env, chmod 600)"
 echo "SCARLIHQ_TOKEN: (generated — for dashboard login at :8090)"
-echo "LITELLM_MASTER_KEY: (generated — for LiteLLM gateway auth at :4001)"
 echo "✓ /etc/scarlix/.env ready"
