@@ -3580,7 +3580,8 @@ These are platform-level risks, not SCARLIX bugs. EndeavourOS/Arch is a rolling 
 ## 🗺️ Roadmap
 
 - **v18.9**: LiteLLM E2E inference CI test, Go unit tests (ReserveWSTicket, Mode.Set O_EXCL), CI artifact sharing between jobs (faster), scarlix-doctor LiteLLM + model identity checks.
-- **v19.0**: Per-user auth (OIDC/LDAP), real GPU telemetry via DCGM, mode-switch history, Incus dev workspaces.
+- **v21.2**: own ScarliHQ gateway (`/v1`, opt-in) as the only OpenAI-compatible entry point; 2+1 inference tiers (T1 SGLang/vLLM, T2 BeeLlama, T3 InferSSD experimental); Ollama/LiteLLM/SMG removed from the default stack — migration: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md).
+- **Later**: per-user auth (OIDC/LDAP), real GPU telemetry via DCGM, mode-switch history, Incus dev workspaces.
 
 ## 🆕 What's New in v19.1.16 (vs v19.1.15)
 
