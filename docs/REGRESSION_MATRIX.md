@@ -28,7 +28,7 @@ if the old behavior returns. *Command* proves it on any clone.
 | v19.4.2 audit §6.1 / KPK-03 (2026-10-22) | minio/minio pin dead upstream — buzz profile must stay formally disabled; dead pin quarantined in `.disabled` file | check_19 | same |
 | KPK-02 (2026-10-22) | Registry checks must classify VERIFIED_EXISTS / MISSING / UNVERIFIED; UNVERIFIED never reported as existing | `tests/test_registry_classification.sh` (68 assertions incl. negative controls) | `bash tests/test_registry_classification.sh` |
 | KPK-04 (2026-10-22) | Smoke check count documentation drift — schedule must equal defined functions; summary reports executed count | `verify_check_inventory` (runs on every smoke invocation) + test suite negative controls | same two commands |
-| v19.4.2 audit §6.1 (P0 detector) / v19.4.3 live catch | Sunshine nightly tag pruned 2 days after pinning — digest-aware probes must catch dead digests (MISSING) and live digests (VERIFIED_EXISTS) | check_07 digest-aware probe list (14 pins) + test suite digest scenarios | smoke online run; test suite |
+| v19.4.2 audit §6.1 (P0 detector) / v19.4.3 live catch | Sunshine nightly tag pruned 2 days after pinning — digest-aware probes must catch dead digests (MISSING) and live digests (VERIFIED_EXISTS) | check_07 digest-aware probe list (12 pins, v21.2 C1) + test suite digest scenarios | smoke online run; test suite |
 
 ## Go-level regressions (guarded by go test)
 
