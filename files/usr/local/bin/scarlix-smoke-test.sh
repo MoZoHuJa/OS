@@ -5930,6 +5930,39 @@ check_50_memory_pipeline_v21_3() {
     pass "v21.3 Memory pipeline: capture dedup + inbox, consolidation via approval, index rebuild/verify, hybrid recall, export; qdrant external"
 }
 
+# check_51 — v21.3 slice C ScarliNote UI: embedded page over the
+# Memory API, registered only with the opt-in surface, records
+# rendered as text (no HTML sink), no external resources.
+check_51_scarlinote_v21_3() {
+    echo "--- [51] v21.3 ScarliNote UI (embedded, opt-in, text-only rendering)"
+    local f
+    for f in scarlihq/internal/memory/scarlinote.go \
+             scarlihq/internal/memory/scarlinote.html \
+             scarlihq/internal/memory/scarlinote_test.go; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "scarlinote file missing: $f (v21.3 slice C)"
+            return
+        fi
+    done
+    if ! grep -q '"/scarlinote"' "$REPO_DIR/scarlihq/internal/memory/handler.go"; then
+        fail "scarlinote route not registered with the memory opt-in surface (v21.3 slice C)"
+        return
+    fi
+    if grep -q 'innerHTML' "$REPO_DIR/scarlihq/internal/memory/scarlinote.html"; then
+        fail "scarlinote renders via innerHTML — records are untrusted text (v21.3 slice C)"
+        return
+    fi
+    if grep -qE '(src|href)="https?://' "$REPO_DIR/scarlihq/internal/memory/scarlinote.html"; then
+        fail "scarlinote loads an external resource (v21.3 slice C)"
+        return
+    fi
+    if ! grep -q "default-src 'none'" "$REPO_DIR/scarlihq/internal/memory/scarlinote.go"; then
+        fail "scarlinote CSP missing (v21.3 slice C)"
+        return
+    fi
+    pass "v21.3 ScarliNote UI: embedded page, opt-in route, textContent rendering, CSP, no external resources"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -5985,6 +6018,7 @@ SMOKE_CHECKS=(
     check_48_removal_v21_2
     check_49_memory_v21_3
     check_50_memory_pipeline_v21_3
+    check_51_scarlinote_v21_3
 )
 
 run_check() {

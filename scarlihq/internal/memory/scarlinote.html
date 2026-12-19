@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScarliNote — ScarLiXoS pamäť</title>
+<style>
+  :root{--bg:#0b0e14;--panel:#111622;--panel2:#161c2c;--border:#232b40;
+    --text:#e6e9f0;--muted:#8892a8;--accent:#10b981;--accent2:#f59e0b;
+    --red:#ef4444;--blue:#3b82f6;--radius:12px}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    min-height:100vh;padding:18px;line-height:1.45}
+  .wrap{max-width:980px;margin:0 auto}
+  header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
+    padding:16px 20px;background:linear-gradient(135deg,#111622,#161c2c);
+    border:1px solid var(--border);border-radius:var(--radius);margin-bottom:18px}
+  h1{font-size:20px;letter-spacing:.5px}
+  .sub{font-size:12px;color:var(--muted)}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+    padding:16px 18px;margin-bottom:16px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:12px}
+  input,textarea,select{background:var(--panel2);color:var(--text);border:1px solid var(--border);
+    border-radius:8px;padding:8px 10px;font:inherit;width:100%}
+  textarea{min-height:84px;resize:vertical}
+  label{font-size:12px;color:var(--muted);display:block;margin:8px 0 4px}
+  button{background:var(--accent);color:#0b0e14;border:none;border-radius:8px;
+    padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--border)}
+  button.danger{background:transparent;color:var(--red);border:1px solid var(--red)}
+  button.small{padding:4px 10px;font-size:13px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .row>*{flex:0 1 auto}
+  .grow{flex:1 1 220px}
+  .rec{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--panel2)}
+  .rec .t{font-weight:700}
+  .rec .c{white-space:pre-wrap;word-break:break-word;margin:6px 0}
+  .meta{font-size:12px;color:var(--muted)}
+  .badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:5px;background:#0b0e14;color:var(--accent)}
+  .badge.pending{color:var(--accent2)}
+  .badge.sensitive{color:var(--red)}
+  .msg{font-size:13px;margin:8px 0;min-height:18px}
+  .msg.err{color:var(--red)}
+  .msg.ok{color:var(--accent)}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>ScarliNote</h1>
+      <div class="sub">čo si systém pamätá, prečo — a zmazať to</div>
+    </div>
+    <div class="row">
+      <button class="ghost small" id="exportBtn" type="button">Export</button>
+      <button class="ghost small" id="logoutBtn" type="button">Odhlásiť</button>
+    </div>
+  </header>
+
+  <section class="card" id="gate">
+    <h2>Prihlásenie</h2>
+    <p class="meta">Vlož profilový token (rovnaký ako do dashboardu). Uloží sa len
+      do sessionStorage tejto karty a posiela sa výhradne ScarliHQ.</p>
+    <label for="token">Token</label>
+    <div class="row">
+      <input class="grow" id="token" type="password" autocomplete="off" placeholder="Bearer token">
+      <button id="loginBtn" type="button">Prihlásiť</button>
+    </div>
+    <div class="msg" id="gateMsg"></div>
+  </section>
+
+  <main id="app" class="hidden">
+    <section class="card">
+      <h2>Recall — hľadanie v pamäti</h2>
+      <div class="row">
+        <input class="grow" id="q" type="search" placeholder="čo hľadáš?">
+        <button id="recallBtn" type="button">Hľadať</button>
+      </div>
+      <div class="msg" id="recallMsg"></div>
+      <div id="hits"></div>
+    </section>
+
+    <section class="card">
+      <h2>Nový záznam</h2>
+      <label for="nTitle">Titulok</label>
+      <input id="nTitle" type="text">
+      <label for="nContent">Obsah</label>
+      <textarea id="nContent"></textarea>
+      <label for="nSource">Zdroj (provenance)</label>
+      <input id="nSource" type="text" placeholder="napr. scarlinote:manual">
+      <label for="nShared">Zdieľať s profilmi (čiarkou oddelené)</label>
+      <input id="nShared" type="text" placeholder="napr. mon, hugo">
+      <label for="nSens">Citlivosť</label>
+      <select id="nSens">
+        <option value="normal">normal — uložiť a indexovať</option>
+        <option value="sensitive">sensitive — čaká na schválenie</option>
+      </select>
+      <div class="row" style="margin-top:12px">
+        <button id="saveBtn" type="button">Uložiť</button>
+      </div>
+      <div class="msg" id="saveMsg"></div>
+    </section>
+
+    <section class="card">
+      <h2>Pending inbox — čaká na schválenie</h2>
+      <div id="pending"></div>
+    </section>
+
+    <section class="card">
+      <h2>Záznamy</h2>
+      <div class="row" style="margin-bottom:12px">
+        <button class="ghost small" id="reloadBtn" type="button">Obnoviť</button>
+        <button class="ghost small" id="verifyBtn" type="button">Index verify (admin)</button>
+        <button class="ghost small" id="rebuildBtn" type="button">Index rebuild (admin)</button>
+      </div>
+      <div class="msg" id="listMsg"></div>
+      <div id="records"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+// Records are untrusted text: everything from the API is rendered
+// through textContent only. This page never assigns HTML strings.
+var TOKEN = sessionStorage.getItem("scarlihq_token") || "";
+
+function el(tag, cls, text) {
+  var n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function msg(id, text, ok) {
+  var n = document.getElementById(id);
+  n.textContent = text || "";
+  n.className = "msg " + (ok ? "ok" : "err");
+}
+function api(path, opts) {
+  opts = opts || {};
+  opts.headers = {"Authorization": "Bearer " + TOKEN};
+  if (opts.body) opts.headers["Content-Type"] = "application/json";
+  return fetch(path, opts).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+      return j;
+    });
+  });
+}
+function provenance(r) {
+  var parts = ["profil: " + r.profile, "autor: " + r.author, "zdroj: " + r.source,
+    "vytvorené: " + r.created_at, "id: " + r.id];
+  if (r.shared_with && r.shared_with.length) parts.push("zdieľané: " + r.shared_with.join(", "));
+  if (r.supersedes && r.supersedes.length) parts.push("nahrádza: " + r.supersedes.join(", "));
+  if (r.approved_by) parts.push("schválil: " + r.approved_by + " " + (r.approved_at || ""));
+  if (r.scrubbed) parts.push("secrety redigované");
+  return parts.join(" · ");
+}
+function recordNode(r, extra) {
+  var box = el("div", "rec");
+  var head = el("div", "row");
+  head.appendChild(el("span", "t", r.title || "(bez titulku)"));
+  var st = el("span", "badge" + (r.status === "pending" ? " pending" : ""), r.status);
+  head.appendChild(st);
+  if (r.sensitivity === "sensitive") head.appendChild(el("span", "badge sensitive", "sensitive"));
+  head.appendChild(el("span", "badge", r.kind || "note"));
+  box.appendChild(head);
+  box.appendChild(el("div", "c", r.content || ""));
+  box.appendChild(el("div", "meta", provenance(r)));
+  if (extra) box.appendChild(el("div", "meta", extra));
+  var actions = el("div", "row");
+  actions.style.marginTop = "8px";
+  if (r.status === "pending") {
+    var ap = el("button", "small", "Schváliť");
+    ap.type = "button";
+    ap.addEventListener("click", function () {
+      api("/api/memory/approve", {method: "POST", body: JSON.stringify({id: r.id})})
+        .then(function () { msg("listMsg", "Schválené: " + r.id, true); load(); })
+        .catch(function (e) { msg("listMsg", e.message, false); });
+    });
+    actions.appendChild(ap);
+  }
+  var fg = el("button", "small danger", "Zabudnúť");
+  fg.type = "button";
+  fg.addEventListener("click", function () {
+    if (!window.confirm("Naozaj zabudnúť záznam " + r.id + "? Zmaže sa z vaultu aj indexu.")) return;
+    api("/api/memory/forget", {method: "POST", body: JSON.stringify({id: r.id})})
+      .then(function () { msg("listMsg", "Zabudnuté: " + r.id, true); load(); })
+      .catch(function (e) { msg("listMsg", e.message, false); });
+  });
+  actions.appendChild(fg);
+  box.appendChild(actions);
+  return box;
+}
+function fill(id, nodes, emptyText) {
+  var host = document.getElementById(id);
+  while (host.firstChild) host.removeChild(host.firstChild);
+  if (!nodes.length) { host.appendChild(el("p", "meta", emptyText)); return; }
+  nodes.forEach(function (n) { host.appendChild(n); });
+}
+function load() {
+  return api("/api/memory/records").then(function (j) {
+    var recs = j.records || [];
+    fill("pending", recs.filter(function (r) { return r.status === "pending"; })
+      .map(function (r) { return recordNode(r); }), "Nič nečaká na schválenie.");
+    fill("records", recs.filter(function (r) { return r.status !== "pending"; })
+      .map(function (r) { return recordNode(r); }), "Žiadne záznamy.");
+    document.getElementById("gate").className = "card hidden";
+    document.getElementById("app").className = "";
+  });
+}
+function recall() {
+  var q = document.getElementById("q").value.trim();
+  if (!q) { msg("recallMsg", "Zadaj dotaz.", false); return; }
+  api("/api/memory/recall?q=" + encodeURIComponent(q) + "&limit=20").then(function (j) {
+    var hits = j.hits || [];
+    fill("hits", hits.map(function (h) {
+      var cite = "score " + h.score.toFixed(3) +
+        (h.sources && h.sources.length ? " · zdroje: " + h.sources.join("+") : "");
+      return recordNode(h.record, cite);
+    }), "Recall nič nenašiel.");
+    msg("recallMsg", hits.length + " výsledkov", true);
+  }).catch(function (e) { msg("recallMsg", e.message, false); });
+}
+function save() {
+  var shared = document.getElementById("nShared").value.split(",")
+    .map(function (s) { return s.trim(); }).filter(Boolean);
+  var body = {
+    kind: "note",
+    sensitivity: document.getElementById("nSens").value,
+    title: document.getElementById("nTitle").value,
+    content: document.getElementById("nContent").value,
+    source: document.getElementById("nSource").value || "scarlinote:manual",
+    shared_with: shared
+  };
+  api("/api/memory/records", {method: "POST", body: JSON.stringify(body)}).then(function (j) {
+    var r = j.record || {};
+    msg("saveMsg", "Uložené (" + r.status + "): " + r.id + (j.warning ? " — " + j.warning : ""), true);
+    document.getElementById("nTitle").value = "";
+    document.getElementById("nContent").value = "";
+    load();
+  }).catch(function (e) { msg("saveMsg", e.message, false); });
+}
+document.getElementById("loginBtn").addEventListener("click", function () {
+  TOKEN = document.getElementById("token").value.trim();
+  if (!TOKEN) { msg("gateMsg", "Token je prázdny.", false); return; }
+  sessionStorage.setItem("scarlihq_token", TOKEN);
+  load().catch(function (e) { msg("gateMsg", e.message, false); });
+});
+document.getElementById("logoutBtn").addEventListener("click", function () {
+  sessionStorage.removeItem("scarlihq_token");
+  TOKEN = "";
+  document.getElementById("app").className = "hidden";
+  document.getElementById("gate").className = "card";
+});
+document.getElementById("recallBtn").addEventListener("click", recall);
+document.getElementById("q").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") recall();
+});
+document.getElementById("saveBtn").addEventListener("click", save);
+document.getElementById("reloadBtn").addEventListener("click", function () {
+  load().then(function () { msg("listMsg", "Obnovené.", true); })
+    .catch(function (e) { msg("listMsg", e.message, false); });
+});
+document.getElementById("verifyBtn").addEventListener("click", function () {
+  api("/api/memory/index/verify").then(function (j) {
+    msg("listMsg", "Verify: " + JSON.stringify(j.report), true);
+  }).catch(function (e) { msg("listMsg", e.message, false); });
+});
+document.getElementById("rebuildBtn").addEventListener("click", function () {
+  if (!window.confirm("Prestavať index z vaultu?")) return;
+  api("/api/memory/index/rebuild", {method: "POST", body: "{}"}).then(function (j) {
+    msg("listMsg", "Rebuild: " + JSON.stringify(j.report), true);
+  }).catch(function (e) { msg("listMsg", e.message, false); });
+});
+document.getElementById("exportBtn").addEventListener("click", function () {
+  api("/api/memory/export").then(function (j) {
+    var blob = new Blob([JSON.stringify(j, null, 2)], {type: "application/json"});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "scarlinote-export.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }).catch(function (e) { msg("listMsg", e.message, false); });
+});
+if (TOKEN) {
+  load().catch(function () {
+    document.getElementById("gate").className = "card";
+    document.getElementById("app").className = "hidden";
+  });
+}
+</script>
+</body>
+</html>

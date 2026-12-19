@@ -35,6 +35,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/memory/index/rebuild", h.indexRebuild)
 	mux.HandleFunc("/api/memory/index/verify", h.indexVerify)
 	mux.HandleFunc("/api/memory/export", h.export)
+	// Slice C ScarliNote UI: same opt-in registration — memory
+	// disabled, the page does not exist either.
+	mux.HandleFunc("/scarlinote", h.scarliNote)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
