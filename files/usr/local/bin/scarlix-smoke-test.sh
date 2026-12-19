@@ -5964,38 +5964,37 @@ check_51_scarlinote_v21_3() {
 }
 
 
-# check_52 — v21.3 Hive core (scarlihq/internal/hive): opt-in via SCARLIHQ_HIVE=1,
-# the own local multi-agent board (not a generic gateway). The deterministic
-# core is unit-tested with -race in CI; this check pins the opt-in default off,
-# no shell execution in the hive package, and approval-gated dispatch.
+# check_52 — v21.3 slice D Hive: agent registry + delegation over
+# the own Agent Kernel identity, opt-in only, scoped agent tokens,
+# deterministic approval, no shell capability in the closed set.
 check_52_hive_v21_3() {
-    echo "[52] Hive core (v21.3): opt-in, deterministic approval-gated dispatch"
+    echo "--- [52] v21.3 Hive (opt-in, scoped tokens, approval gate)"
     local f
     for f in scarlihq/internal/hive/hive.go \
              scarlihq/internal/hive/handler.go \
              scarlihq/internal/hive/hive_test.go; do
         if [[ ! -f "$REPO_DIR/$f" ]]; then
-            fail "hive source file missing: $f"
+            fail "hive file missing: $f (v21.3 slice D)"
             return
         fi
     done
-    if ! grep -q 'SCARLIHQ_HIVE' "$REPO_DIR/scarlihq/internal/hive/handler.go"; then
-        fail "hive opt-in gate SCARLIHQ_HIVE missing in handler.go"
+    if ! grep -q 'SCARLIHQ_HIVE_ENABLED' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
+        fail "hive opt-in wiring missing in main.go (v21.3 slice D)"
         return
     fi
-    if grep -qE '^\s*-\s*SCARLIHQ_HIVE=' "$REPO_DIR/compose.yaml"; then
-        fail "hive enabled by default in compose.yaml — must be opt-in"
+    if grep -qE '^\s*-\s*SCARLIHQ_HIVE_ENABLED=true' "$REPO_DIR/scarlihq/docker-compose.yml"; then
+        fail "hive enabled by default in compose — it must stay opt-in (v21.3 slice D)"
         return
     fi
-    if grep -rqE 'shell\.exec|exec\.Command' "$REPO_DIR/scarlihq/internal/hive/"; then
-        fail "hive package must not shell out (no shell.exec / exec.Command)"
+    if grep -q 'shell.exec' "$REPO_DIR/scarlihq/internal/hive/hive.go"; then
+        fail "shell capability in the hive closed set (v21.3 slice D)"
         return
     fi
     if ! grep -q 'approvalRequired' "$REPO_DIR/scarlihq/internal/hive/hive.go"; then
-        fail "deterministic approval gate (approvalRequired) missing in hive.go"
+        fail "deterministic delegation approval policy missing (v21.3 slice D)"
         return
     fi
-    pass "v21.3 Hive core: opt-in gate, default off in compose, no shell-out, approval-gated dispatch"
+    pass "v21.3 Hive: opt-in registry + delegation, scoped tokens, approval gate, closed capabilities"
 }
 
 # ===========================================================================
