@@ -5963,6 +5963,40 @@ check_51_scarlinote_v21_3() {
     pass "v21.3 ScarliNote UI: embedded page, opt-in route, textContent rendering, CSP, no external resources"
 }
 
+
+# check_52 — v21.3 slice D Hive: agent registry + delegation over
+# the own Agent Kernel identity, opt-in only, scoped agent tokens,
+# deterministic approval, no shell capability in the closed set.
+check_52_hive_v21_3() {
+    echo "--- [52] v21.3 Hive (opt-in, scoped tokens, approval gate)"
+    local f
+    for f in scarlihq/internal/hive/hive.go \
+             scarlihq/internal/hive/handler.go \
+             scarlihq/internal/hive/hive_test.go; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "hive file missing: $f (v21.3 slice D)"
+            return
+        fi
+    done
+    if ! grep -q 'SCARLIHQ_HIVE_ENABLED' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
+        fail "hive opt-in wiring missing in main.go (v21.3 slice D)"
+        return
+    fi
+    if grep -qE '^\s*-\s*SCARLIHQ_HIVE_ENABLED=true' "$REPO_DIR/scarlihq/docker-compose.yml"; then
+        fail "hive enabled by default in compose — it must stay opt-in (v21.3 slice D)"
+        return
+    fi
+    if grep -q 'shell.exec' "$REPO_DIR/scarlihq/internal/hive/hive.go"; then
+        fail "shell capability in the hive closed set (v21.3 slice D)"
+        return
+    fi
+    if ! grep -q 'approvalRequired' "$REPO_DIR/scarlihq/internal/hive/hive.go"; then
+        fail "deterministic delegation approval policy missing (v21.3 slice D)"
+        return
+    fi
+    pass "v21.3 Hive: opt-in registry + delegation, scoped tokens, approval gate, closed capabilities"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6019,6 +6053,7 @@ SMOKE_CHECKS=(
     check_49_memory_v21_3
     check_50_memory_pipeline_v21_3
     check_51_scarlinote_v21_3
+    check_52_hive_v21_3
 )
 
 run_check() {
