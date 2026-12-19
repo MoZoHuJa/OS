@@ -665,9 +665,9 @@ jobs:
           # Default compose set: control plane + production inference tiers.
           for f in scarlihq/docker-compose.yml ai/sglang/docker-compose.yml ai/vllm/docker-compose.yml ai/llamacpp/docker-compose.yml; do
               [ -f "$f" ] || { echo "FAIL: default compose missing: $f"; exit 1; }
-              if grep -vE '^[[:space:]]*#' "$f" | grep -qE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
+              if grep -vE '^[[:space:]]*#' "$f" | grep -qiE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
                   echo "FAIL: removed-stack token/port wired in default compose $f:"
-                  grep -vE '^[[:space:]]*#' "$f" | grep -nE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
+                  grep -vE '^[[:space:]]*#' "$f" | grep -niE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
                   exit 1
               fi
           done
@@ -740,7 +740,7 @@ jobs:
           python3 << 'PYEOF2'
           import copy, glob, json, re, sys
           ENGINES = {"t1": {"sglang", "vllm"}, "t2": {"beellama", "llamacpp"}, "t3": {"infer_job"}}
-          REMOVED_PORTS = {"4000", "4001", "11435"}
+          REMOVED_PORTS = {4000, 4001, 11435}
 
           def validate(cfg):
               errs = []
@@ -764,7 +764,7 @@ jobs:
                       m = re.fullmatch(r"http://([A-Za-z0-9._-]+)(?::([0-9]+))?", url)
                       if not m:
                           errs.append(f"tier {name} base_url {url!r} is not http://<loopback|service>:<port>")
-                      elif m.group(2) in REMOVED_PORTS:
+                      elif m.group(2) and int(m.group(2)) in REMOVED_PORTS:
                           errs.append(f"tier {name} base_url uses removed port {m.group(2)}")
                   elif name != "t3":
                       errs.append(f"production tier {name} requires base_url")
