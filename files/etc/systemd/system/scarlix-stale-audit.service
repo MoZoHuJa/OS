@@ -10,7 +10,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# --ai-summary: after the audit, POST the report to the local Ollama tier
+# --ai-summary: after the audit, POST the report to the ScarliHQ gateway
 # (loopback-only, --noproxy '*') for the advisory triage saved next to it.
 # Exit 1 (findings) is EXPECTED hygiene output — the unit stays "successful"
 # so a timer failure means the AUDIT ITSELF broke, not that debt was found.
