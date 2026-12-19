@@ -852,6 +852,12 @@ func main() {
 			Auth:    apiHandler.Authenticator(),
 			Limiter: authLimiter,
 			Budget:  budgetLedger,
+			// v21.2 slice B: production models route only behind a
+			// production-eligible models.d manifest with a recorded,
+			// fingerprint-bound byte verification (operator door:
+			// scarlix-inventory --verify-manifests). Resolved per
+			// request, like admission — no stale cache.
+			ManifestGate: modelmeta.ProductionManifestGate,
 		})
 		if err != nil {
 			log.Fatalf("gateway construction failed: %v", err)
