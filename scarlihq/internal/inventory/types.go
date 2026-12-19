@@ -50,15 +50,15 @@ type GPU struct {
 // (ScaRgeN master guide section 12 — runtime discovery)
 //
 // ID values currently used in ScarLiX v19: "sglang", "vllm", "beellama",
-// "ollama", "litellm", "smg". Protocol is one of: "openai-compatible",
-// "ollama", "litellm-gateway", "smg-gateway".
+// (ollama/litellm/smg were removed in v21.2). Protocol is
+// "openai-compatible".
 type Runtime struct {
-	ID           string   `json:"id"`           // "sglang", "vllm", "beellama", "ollama", "litellm"
+	ID           string   `json:"id"`           // "sglang", "vllm", "beellama"
 	Version      string   `json:"version"`      // image tag or version
 	Enabled      bool     `json:"enabled"`      // configured to run?
 	Running      bool     `json:"running"`      // container actually up?
 	Healthy      bool     `json:"healthy"`      // healthcheck passing?
-	Protocol     string   `json:"protocol"`     // "openai-compatible", "ollama"
+	Protocol     string   `json:"protocol"`     // "openai-compatible"
 	Port         int      `json:"port"`         // 30000, 8089, 11438, 11435, 4001
 	GPUIDs       []string `json:"gpu_ids"`      // which GPUs assigned
 	Image        string   `json:"image"`        // full image:tag

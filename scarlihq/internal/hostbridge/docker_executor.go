@@ -197,7 +197,7 @@ func validateDockerConfig(cfg DockerExecutorConfig) error {
 }
 
 func resourceRuntimeAllowed(id string) bool {
-	return id == "sglang" || id == "vllm" || id == "beellama" || id == "ollama" || id == "litellm"
+	return id == "sglang" || id == "vllm" || id == "beellama"
 }
 
 func NewDockerExecutor(cfg DockerExecutorConfig) (*DockerExecutor, error) {

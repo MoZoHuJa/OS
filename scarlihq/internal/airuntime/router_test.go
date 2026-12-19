@@ -15,7 +15,7 @@ func newTestStack(t *testing.T) (*ModelRegistry, *HealthTable) {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	// One model served by all four tiers — the full failover surface.
+	// One model served by all three tiers — the full failover surface.
 	for _, p := range DefaultFailoverOrder {
 		if err := registry.Register(p, "qwen3-14b"); err != nil {
 			t.Fatalf("register %s: %v", p, err)
@@ -68,10 +68,10 @@ func TestPlanPrimaryFallbackInTierOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	wantProviders := []Provider{ProviderSGLang, ProviderVLLM, ProviderBeeLlama, ProviderOllama}
-	wantTiers := []Tier{1, 2, 3, 4}
-	if len(plan.Steps) != 4 {
-		t.Fatalf("plan has %d steps, want 4 (all serving)", len(plan.Steps))
+	wantProviders := []Provider{ProviderSGLang, ProviderVLLM, ProviderBeeLlama}
+	wantTiers := []Tier{1, 2, 3}
+	if len(plan.Steps) != 3 {
+		t.Fatalf("plan has %d steps, want 3 (all serving)", len(plan.Steps))
 	}
 	for i := range wantProviders {
 		step := plan.Steps[i]
@@ -99,7 +99,7 @@ func TestPlanDegradedServes(t *testing.T) {
 	if err := table.Observe(Observation{Provider: ProviderSGLang, State: HealthDegraded, At: probeT0}); err != nil {
 		t.Fatalf("observe degraded: %v", err)
 	}
-	for _, p := range []Provider{ProviderVLLM, ProviderBeeLlama, ProviderOllama} {
+	for _, p := range []Provider{ProviderVLLM, ProviderBeeLlama} {
 		if err := table.Observe(Observation{Provider: p, State: HealthHealthy, At: probeT0.Add(time.Minute)}); err != nil {
 			t.Fatalf("observe %s: %v", p, err)
 		}
@@ -108,8 +108,8 @@ func TestPlanDegradedServes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	if len(plan.Steps) != 4 {
-		t.Fatalf("degraded tier must still serve (honestly), want 4 steps, got %d", len(plan.Steps))
+	if len(plan.Steps) != 3 {
+		t.Fatalf("degraded tier must still serve (honestly), want 3 steps, got %d", len(plan.Steps))
 	}
 	if plan.Steps[0].Provider != ProviderSGLang || plan.Steps[0].Health != HealthDegraded || plan.Steps[0].Role != PlanPrimary {
 		t.Fatalf("degraded primary must be sglang citing DEGRADED, got %+v", plan.Steps[0])
@@ -119,7 +119,7 @@ func TestPlanDegradedServes(t *testing.T) {
 func TestPlanUnknownFailClosed(t *testing.T) {
 	registry, table := newTestStack(t)
 	// sglang NEVER observed (UNKNOWN); the rest healthy.
-	for _, p := range []Provider{ProviderVLLM, ProviderBeeLlama, ProviderOllama} {
+	for _, p := range []Provider{ProviderVLLM, ProviderBeeLlama} {
 		if err := table.Observe(Observation{Provider: p, State: HealthHealthy, At: probeT0}); err != nil {
 			t.Fatalf("observe %s: %v", p, err)
 		}
@@ -154,7 +154,7 @@ func TestPlanUnavailableSkipsToFallback(t *testing.T) {
 	if err := table.Observe(Observation{Provider: ProviderVLLM, State: HealthHealthy, At: probeT0.Add(time.Minute)}); err != nil {
 		t.Fatalf("observe vllm: %v", err)
 	}
-	// beellama/ollama never observed → UNKNOWN skips.
+	// beellama never observed → UNKNOWN skip.
 	plan, err := Router{}.Plan(registry, table, "qwen3-14b")
 	if err != nil {
 		t.Fatalf("plan: %v", err)
@@ -162,8 +162,8 @@ func TestPlanUnavailableSkipsToFallback(t *testing.T) {
 	if plan.Steps[0].Provider != ProviderVLLM {
 		t.Fatalf("UNAVAILABLE tier must skip to fallback, got %s", plan.Steps[0].Provider)
 	}
-	if len(plan.Skips) != 3 {
-		t.Fatalf("sglang UNAVAILABLE + beellama/ollama UNKNOWN = 3 skips, got %d", len(plan.Skips))
+	if len(plan.Skips) != 2 {
+		t.Fatalf("sglang UNAVAILABLE + beellama UNKNOWN = 2 skips, got %d", len(plan.Skips))
 	}
 	var unavailableRule, unknownRule string
 	for _, skip := range plan.Skips {
@@ -190,7 +190,7 @@ func TestPlanUnavailableSkipsToFallback(t *testing.T) {
 
 func TestPlanAllNonServingErrNoRoute(t *testing.T) {
 	registry, table := newTestStack(t)
-	// Every candidate non-serving: sglang+vllm UNAVAILABLE, beellama+ollama UNKNOWN.
+	// Every candidate non-serving: sglang+vllm UNAVAILABLE, beellama UNKNOWN.
 	if err := table.Observe(Observation{Provider: ProviderSGLang, State: HealthUnavailable, At: probeT0}); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
@@ -202,8 +202,8 @@ func TestPlanAllNonServingErrNoRoute(t *testing.T) {
 		t.Fatalf("all-non-serving must be ErrNoRoute — never an empty plan as success, got %v", err)
 	}
 	// Fail-closed, not fail-blind: the named skips return alongside the error.
-	if len(plan.Skips) != 4 {
-		t.Fatalf("ErrNoRoute must carry all 4 skips, got %d", len(plan.Skips))
+	if len(plan.Skips) != 3 {
+		t.Fatalf("ErrNoRoute must carry all 3 skips, got %d", len(plan.Skips))
 	}
 	if len(plan.Steps) != 0 {
 		t.Fatalf("no step may exist when nothing serves, got %d", len(plan.Steps))
@@ -232,7 +232,7 @@ func TestPlanDeterminism100x(t *testing.T) {
 			t.Fatalf("plan drifted at repetition %d: %+v vs %+v", i, first, again)
 		}
 	}
-	if len(first.Steps) != 2 || len(first.Skips) != 2 {
+	if len(first.Steps) != 2 || len(first.Skips) != 1 {
 		t.Fatalf("mixed plan shape: %d steps + %d skips", len(first.Steps), len(first.Skips))
 	}
 }

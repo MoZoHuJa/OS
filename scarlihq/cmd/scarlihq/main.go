@@ -624,11 +624,11 @@ func main() {
 
 	// CF-2 (v19.6.1): Universal AI Runtime — the normalized LLM layer behind
 	// the pure CF-1 contract (internal/airuntime, untouched). Opt-in like
-	// every user-facing surface: four local-stack adapters + the health
+	// every user-facing surface: three local-stack adapters + the health
 	// prober + the REST surface (/api/ai/*), all fail-closed (503) until
 	// SCARLIHQ_AIRUNTIME_ENABLED=true. Endpoints default to the API-map host
 	// ports; inside this container the stack is reachable by service name —
-	// override with SCARLIHQ_AIRUNTIME_SGLANG_URL / _VLLM_URL / _BEELLAMA_URL / _OLLAMA_URL.
+	// override with SCARLIHQ_AIRUNTIME_SGLANG_URL / _VLLM_URL / _BEELLAMA_URL.
 	// Chat is transport-only: an LLM response becoming a fabric PROPOSAL is
 	// CF-3, behind the fabric's approvals ("LLM navrhuje, politika
 	// rozhoduje").
@@ -763,7 +763,7 @@ func main() {
 		if err := apiHandler.ConfigureAIRuntime(aiRuntime); err != nil {
 			log.Fatalf("ai runtime configuration failed: %v", err)
 		}
-		log.Printf("Universal AI Runtime API enabled (/api/ai/health, /api/ai/models, /api/ai/probe, /api/ai/chat, /api/ai/propose with the fabric's proposal store — Bearer-gated; sglang %s · vllm %s · beellama %s · ollama %s; %d models registered; per-attempt %s, end-to-end budget %s (KPK-02 — the write path extends beyond it); the local-only transport: no redirects, no ambient proxy, dial-guarded with resolve-validate-pin over the trusted local networks (KPK-01/KPK-03 — unset %s means the Docker default address pool, enumerated canonical /16s 172.17.0.0/16…172.31.0.0/16, no 172.16.0.0/16; a cancelled probe round records nothing, KPK-04); the LLM proposes, policy decides)", endpoints[airuntime.ProviderSGLang], endpoints[airuntime.ProviderVLLM], endpoints[airuntime.ProviderBeeLlama], endpoints[airuntime.ProviderOllama], registry.Len(), chatTimeout, airt.ChatBudget(chatTimeout), airt.TrustedCIDRsEnvVar)
+		log.Printf("Universal AI Runtime API enabled (/api/ai/health, /api/ai/models, /api/ai/probe, /api/ai/chat, /api/ai/propose with the fabric's proposal store — Bearer-gated; sglang %s · vllm %s · beellama %s; %d models registered; per-attempt %s, end-to-end budget %s (KPK-02 — the write path extends beyond it); the local-only transport: no redirects, no ambient proxy, dial-guarded with resolve-validate-pin over the trusted local networks (KPK-01/KPK-03 — unset %s means the Docker default address pool, enumerated canonical /16s 172.17.0.0/16…172.31.0.0/16, no 172.16.0.0/16; a cancelled probe round records nothing, KPK-04); the LLM proposes, policy decides)", endpoints[airuntime.ProviderSGLang], endpoints[airuntime.ProviderVLLM], endpoints[airuntime.ProviderBeeLlama], registry.Len(), chatTimeout, airt.ChatBudget(chatTimeout), airt.TrustedCIDRsEnvVar)
 	} else {
 		log.Printf("Universal AI Runtime API disabled; set SCARLIHQ_AIRUNTIME_ENABLED=true to enable (/api/ai/* — adapters for the local stack + health probing + failover chat)")
 	}
@@ -816,8 +816,8 @@ func main() {
 
 	// v21.2 (roadmap §3.2, decisions 5A/6C/7A): the own OpenAI-compatible
 	// gateway — opt-in like every surface. Disabled (default), the /v1/*
-	// routes do not exist and LiteLLM keeps serving clients until the
-	// migration slice. Enabled requires a valid config file
+	// routes do not exist; clients have no OpenAI surface until the
+	// gateway is enabled (LiteLLM was removed in v21.2 C1). Enabled requires a valid config file
 	// (SCARLIHQ_GATEWAY_CONFIG, scarlix.gateway/v1: t1 SGLang/vLLM +
 	// t2 BeeLlama production tiers, t3 InferSSD experimental and refused
 	// by production routing, per-model manifest shape); an invalid
@@ -865,7 +865,7 @@ func main() {
 		gw.RegisterRoutes(mux)
 		log.Printf("OpenAI gateway enabled (/v1/chat/completions, /v1/completions, /v1/embeddings, /v1/models — per-profile keys, budget reserve/settle, audit without prompt content, t1->t2 failover before the first byte, InferSSD t3 refused, no cloud fallback; config %s)", configPath)
 	} else {
-		log.Printf("OpenAI gateway disabled; set SCARLIHQ_GATEWAY_ENABLED=true + SCARLIHQ_GATEWAY_CONFIG=<path> to enable (/v1/* — v21.2 own gateway, LiteLLM replacement candidate)")
+		log.Printf("OpenAI gateway disabled; set SCARLIHQ_GATEWAY_ENABLED=true + SCARLIHQ_GATEWAY_CONFIG=<path> to enable (/v1/* — v21.2 own gateway, replaces the removed LiteLLM)")
 	}
 
 	apiHandler.RegisterRoutes(mux)

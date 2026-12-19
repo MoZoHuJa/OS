@@ -28,7 +28,6 @@ type Endpoint string
 //	sglang    http://127.0.0.1:30000   (Tier 1, GPU 0)
 //	vllm      http://127.0.0.1:8089    (host port → container :8000, Tier 2)
 //	beellama  http://127.0.0.1:11438   (host port → container :8080, Tier 3)
-//	ollama    http://127.0.0.1:11435   (host port → container :11434, Tier 4)
 //
 // Inside a container on scarlix-net the same stack is reachable by
 // service name — that is what the env overrides exist for
@@ -38,7 +37,6 @@ func DefaultEndpoints() map[airuntime.Provider]Endpoint {
 		airuntime.ProviderSGLang:   "http://127.0.0.1:30000",
 		airuntime.ProviderVLLM:     "http://127.0.0.1:8089",
 		airuntime.ProviderBeeLlama: "http://127.0.0.1:11438",
-		airuntime.ProviderOllama:   "http://127.0.0.1:11435",
 	}
 }
 
@@ -55,7 +53,7 @@ func isLoopbackHost(host string) bool {
 
 // isServiceName reports whether host is a single-label docker service
 // name: lowercase [a-z0-9-], no dots, 1..63 runes — the scarlix-net
-// container names (sglang, vllm, beellama, ollama-agent). A dotted host
+// container names (sglang, vllm, beellama). A dotted host
 // (api.openai.com, sglang.internal) is NOT this shape and is rejected:
 // the runtime is not a cloud-LLM gateway.
 func isServiceName(host string) bool {
@@ -123,7 +121,7 @@ func (e Endpoint) URL(path string) string {
 	return strings.TrimRight(string(e), "/") + path
 }
 
-// endpointEnvVar maps each provider to its override variable. The four
+// endpointEnvVar maps each provider to its override variable. The three
 // names are the documented compose surface (SCARLIHQ_AIRUNTIME_*_URL).
 func endpointEnvVar(p airuntime.Provider) string {
 	switch p {
@@ -133,15 +131,15 @@ func endpointEnvVar(p airuntime.Provider) string {
 		return "SCARLIHQ_AIRUNTIME_VLLM_URL"
 	case airuntime.ProviderBeeLlama:
 		return "SCARLIHQ_AIRUNTIME_BEELLAMA_URL"
-	case airuntime.ProviderOllama:
-		return "SCARLIHQ_AIRUNTIME_OLLAMA_URL"
 	}
 	return ""
 }
 
 // EndpointsFromEnv reads the per-provider endpoint overrides over the
-// defaults. getenv is injected (tests); the four documented variables are
-// SCARLIHQ_AIRUNTIME_SGLANG_URL / _VLLM_URL / _BEELLAMA_URL / _OLLAMA_URL.
+// defaults. getenv is injected (tests); the three documented variables are
+// SCARLIHQ_AIRUNTIME_SGLANG_URL / _VLLM_URL / _BEELLAMA_URL. (The former
+// _OLLAMA_URL override was removed with the provider in v21.2; setting it
+// has no effect — the provider itself is rejected fail-closed.)
 // Every provided value is validated — an invalid override is an ERROR,
 // never a silent fall-back to the default (a typo must fail loudly).
 func EndpointsFromEnv(getenv func(string) string) (map[airuntime.Provider]Endpoint, error) {
@@ -161,7 +159,7 @@ func EndpointsFromEnv(getenv func(string) string) (map[airuntime.Provider]Endpoi
 }
 
 // validateEndpointSet checks that endpoints cover EXACTLY the closed
-// four-provider stack — every tier present, nothing foreign. Missing or
+// three-provider stack — every tier present, nothing foreign. Missing or
 // extra entries are named in the error (fail-closed construction).
 func validateEndpointSet(endpoints map[airuntime.Provider]Endpoint) error {
 	if endpoints == nil {

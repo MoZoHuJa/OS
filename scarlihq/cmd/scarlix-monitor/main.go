@@ -105,7 +105,7 @@ func main() {
 			w.Write(data)
 		})
 
-		// GET /health — simple liveness probe (no auth required, like LiteLLM /health/liveliness)
+		// GET /health — simple liveness probe (no auth required, auth-free liveness)
 		mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"status":"ok","service":"scarlix-monitor","version":"` + version + `"}`))

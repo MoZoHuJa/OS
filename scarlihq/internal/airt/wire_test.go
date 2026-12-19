@@ -63,11 +63,11 @@ func TestDecodeWireFinishReasons(t *testing.T) {
 func TestDecodeWireChoiceDiscipline(t *testing.T) {
 	at := time.Now().UTC()
 	// Zero choices: malformed transport answer.
-	if _, err := decodeWireResponse(airuntime.ProviderOllama, "qwen3-14b", wireBody(t, `{"choices":[]}`), at); err == nil {
+	if _, err := decodeWireResponse(airuntime.ProviderBeeLlama, "qwen3-14b", wireBody(t, `{"choices":[]}`), at); err == nil {
 		t.Fatal("zero choices must be rejected (exactly one required)")
 	}
 	// Several choices: non-streamed transport carries exactly one.
-	if _, err := decodeWireResponse(airuntime.ProviderOllama, "qwen3-14b", wireBody(t, `{"choices":[{"message":{"role":"assistant","content":"a"},"finish_reason":"stop"},{"message":{"role":"assistant","content":"b"},"finish_reason":"stop"}]}`), at); err == nil {
+	if _, err := decodeWireResponse(airuntime.ProviderBeeLlama, "qwen3-14b", wireBody(t, `{"choices":[{"message":{"role":"assistant","content":"a"},"finish_reason":"stop"},{"message":{"role":"assistant","content":"b"},"finish_reason":"stop"}]}`), at); err == nil {
 		t.Fatal("two choices must be rejected (non-streamed transport)")
 	}
 	// A non-assistant role in the response: a shape violation, never coerced.

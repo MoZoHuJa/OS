@@ -91,7 +91,7 @@ func TestObserveAndSnapshot(t *testing.T) {
 		t.Fatal("latest observation UNAVAILABLE must not serve")
 	}
 	// A different provider stays UNKNOWN (latest-PER-PROVIDER).
-	if table.Serves(ProviderOllama) {
+	if table.Serves(ProviderBeeLlama) {
 		t.Fatal("other providers stay UNKNOWN (fail-closed)")
 	}
 }
@@ -170,8 +170,7 @@ func TestObserveBatchCommitsWholeRound(t *testing.T) {
 	batch := []Observation{
 		{Provider: ProviderSGLang, State: HealthHealthy, At: t1},
 		{Provider: ProviderVLLM, State: HealthDegraded, At: t1},
-		{Provider: ProviderBeeLlama, State: HealthHealthy, At: t1},
-		{Provider: ProviderOllama, State: HealthUnavailable, At: t1},
+		{Provider: ProviderBeeLlama, State: HealthUnavailable, At: t1},
 	}
 	if err := table.ObserveBatch(context.Background(), batch); err != nil {
 		t.Fatalf("a valid round must commit whole: %v", err)
@@ -183,8 +182,7 @@ func TestObserveBatchCommitsWholeRound(t *testing.T) {
 	}{
 		{ProviderSGLang, HealthHealthy, true},
 		{ProviderVLLM, HealthDegraded, true},
-		{ProviderBeeLlama, HealthHealthy, true},
-		{ProviderOllama, HealthUnavailable, false},
+		{ProviderBeeLlama, HealthUnavailable, false},
 	}
 	for _, w := range want {
 		if got := table.Snapshot(w.p); got.State != w.s || !got.At.Equal(t1) {
@@ -219,7 +217,7 @@ func TestObserveBatchAtomicOnInvalidMember(t *testing.T) {
 	if got := table.Snapshot(ProviderSGLang); got.State != HealthHealthy || !got.At.Equal(seed) {
 		t.Fatalf("the seeded observation must survive a rejected batch, got %s @ %v", got.State, got.At)
 	}
-	for _, p := range []Provider{ProviderVLLM, ProviderBeeLlama, ProviderOllama} {
+	for _, p := range []Provider{ProviderVLLM, ProviderBeeLlama} {
 		if got := table.Snapshot(p); got.State != HealthUnknown {
 			t.Fatalf("%s must stay UNKNOWN after a rejected batch (atomicity — no partial round), got %s", p, got.State)
 		}
@@ -268,7 +266,6 @@ func TestObserveBatchCancelledAtCommitBoundary(t *testing.T) {
 		{Provider: ProviderSGLang, State: HealthHealthy, At: seed},
 		{Provider: ProviderVLLM, State: HealthHealthy, At: seed},
 		{Provider: ProviderBeeLlama, State: HealthHealthy, At: seed},
-		{Provider: ProviderOllama, State: HealthHealthy, At: seed},
 	}
 	if err := table.ObserveBatch(context.Background(), seeded); err != nil {
 		t.Fatalf("seed batch: %v", err)
@@ -278,7 +275,6 @@ func TestObserveBatchCancelledAtCommitBoundary(t *testing.T) {
 		{Provider: ProviderSGLang, State: HealthUnavailable, At: later},
 		{Provider: ProviderVLLM, State: HealthUnavailable, At: later},
 		{Provider: ProviderBeeLlama, State: HealthUnavailable, At: later},
-		{Provider: ProviderOllama, State: HealthUnavailable, At: later},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	// The caller walks away exactly between the probes and the commit.
@@ -461,13 +457,11 @@ func TestObserveBatchConcurrentRoundsMonotone(t *testing.T) {
 		{Provider: ProviderSGLang, State: HealthDegraded, At: olderAt},
 		{Provider: ProviderVLLM, State: HealthDegraded, At: olderAt},
 		{Provider: ProviderBeeLlama, State: HealthDegraded, At: olderAt},
-		{Provider: ProviderOllama, State: HealthDegraded, At: olderAt},
 	}
 	newerRound := []Observation{
 		{Provider: ProviderSGLang, State: HealthHealthy, At: newerAt},
 		{Provider: ProviderVLLM, State: HealthHealthy, At: newerAt},
 		{Provider: ProviderBeeLlama, State: HealthHealthy, At: newerAt},
-		{Provider: ProviderOllama, State: HealthHealthy, At: newerAt},
 	}
 	var wg sync.WaitGroup
 	rounds := [][]Observation{olderRound, newerRound, olderRound, newerRound}

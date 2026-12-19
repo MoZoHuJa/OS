@@ -501,7 +501,7 @@ func DefaultPlannerPolicy() PlannerPolicy {
 		MaxSnapshotAge:          60 * time.Second,
 		VerificationMaxAge:      7 * 24 * time.Hour,
 		PlanTTL:                 5 * time.Minute,
-		PriorityBackends:        []airuntime.BackendID{airuntime.BackendSGLang, airuntime.BackendVLLM, airuntime.BackendBeeLlama, airuntime.BackendOllama},
+		PriorityBackends:        []airuntime.BackendID{airuntime.BackendSGLang, airuntime.BackendVLLM, airuntime.BackendBeeLlama},
 		Images:                  map[airuntime.BackendID]string{},
 		RuntimeOverheadRAMBytes: 0,
 		DefaultCPUThreads:       4,

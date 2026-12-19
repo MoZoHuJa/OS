@@ -46,17 +46,18 @@ const dockerTimeout = 5 * time.Second
 const healthTimeout = 2 * time.Second
 
 // runtimeMeta captures static per-runtime metadata extracted from the
-// docker-compose.yml files in ai/{sglang,vllm,llamacpp,ollama,litellm}/.
+// docker-compose.yml files in ai/{sglang,vllm,llamacpp}/ (ollama/litellm
+// rows removed in v21.2 with their stacks).
 // These are the config source of truth — image tags, ports, GPU assignments,
 // and capability claims all come from the compose definitions, not from
 // runtime probing. GPUIndex -1 means CPU-only (no NVIDIA_VISIBLE_DEVICES).
 //
 // Fields:
-//   - ID           — Runtime.ID ("sglang", "vllm", "beellama", "ollama", "litellm")
+//   - ID           — Runtime.ID ("sglang", "vllm", "beellama")
 //   - Container    — docker container_name (used for `docker ps --filter name=`)
 //   - Image        — full image:tag (or @sha256 digest for pinned images)
-//   - Protocol     — Runtime.Protocol ("openai-compatible", "ollama")
-//   - Port         — host-side port (30000, 8089, 11438, 11435, 4001)
+//   - Protocol     — Runtime.Protocol ("openai-compatible")
+//   - Port         — host-side port (30000, 8089, 11438)
 //   - GPUIndex     — NVIDIA_VISIBLE_DEVICES value (-1 = CPU)
 //   - Capabilities — Runtime.Capabilities (chat/completion/tools/embed/gateway)
 //   - HealthURL    — HTTP healthcheck endpoint (http://127.0.0.1:<port>/...)
@@ -75,18 +76,12 @@ type runtimeMeta struct {
 //   - ai/sglang/docker-compose.yml     (NVIDIA_VISIBLE_DEVICES=0,  :30000)
 //   - ai/vllm/docker-compose.yml      (NVIDIA_VISIBLE_DEVICES=1,  :8089)
 //   - ai/llamacpp/docker-compose.yml  (CPU, :11438, pinned by sha256)
-//   - ai/ollama/docker-compose.yml    (CPU, :11435, container=ollama-agent)
-//   - ai/litellm/docker-compose.yml   (CPU, :4001)
 //
 // HealthURL endpoints verified against each compose's `healthcheck:` block:
 //   - sglang   → /health (port 30000)
 //   - vllm     → /v1/models (port 8089; vLLM exposes /health and /v1/models;
 //     /v1/models is the standard OpenAI-compatible probe)
 //   - beellama → /health (port 11438 → container :8080)
-//   - ollama   → /api/tags (port 11435; ollama healthcheck uses `ollama list`
-//     internally but the HTTP endpoint is /api/tags)
-//   - litellm  → /health/liveliness (port 4001; auth-free liveness probe —
-//     /health requires master_key and would 401)
 var runtimeMetadata = []runtimeMeta{
 	{
 		ID:           "sglang",
@@ -118,26 +113,6 @@ var runtimeMetadata = []runtimeMeta{
 		Capabilities: []string{"chat", "completion"},
 		HealthURL:    "http://127.0.0.1:11438/health",
 	},
-	{
-		ID:           "ollama",
-		Container:    "ollama-agent",
-		Image:        "ollama/ollama:0.5.4",
-		Protocol:     "ollama",
-		Port:         11435,
-		GPUIndex:     -1,
-		Capabilities: []string{"chat", "completion", "embed"},
-		HealthURL:    "http://127.0.0.1:11435/api/tags",
-	},
-	{
-		ID:           "litellm",
-		Container:    "litellm",
-		Image:        "ghcr.io/berriai/litellm:main-v1.23.9",
-		Protocol:     "openai-compatible",
-		Port:         4001,
-		GPUIndex:     -1,
-		Capabilities: []string{"chat", "completion", "gateway"},
-		HealthURL:    "http://127.0.0.1:4001/health/liveliness",
-	},
 }
 
 // ConfiguredRuntimeIDs returns the stable runtime IDs represented by this build's
@@ -164,7 +139,7 @@ func ConfiguredRuntimeIDs() []string {
 //     from "lmsysorg/sglang:v0.4.9.post6-cu128-b200"). For
 //     digest-pinned images (beellama), Version="" since the
 //     digest is not a meaningful "version".
-//   - Enabled      = true (all five runtimes are configured in compose files;
+//   - Enabled      = true (all three runtimes are configured in compose files;
 //     whether they actually start depends on scarlix-mode).
 //   - Running      = true iff `docker ps --filter name=<container>` returns
 //     a Status line starting with "Up".
@@ -261,8 +236,6 @@ func dockerInspect(containerName string) (status string, err error) {
 // Examples:
 //   - "lmsysorg/sglang:v0.4.9.post6-cu128-b200" → "v0.4.9.post6-cu128-b200"
 //   - "vllm/vllm-openai:v0.8.5"                 → "v0.8.5"
-//   - "ollama/ollama:0.5.4"                     → "0.5.4"
-//   - "ghcr.io/berriai/litellm:main-v1.23.9"   → "main-v1.23.9"
 //   - "ghcr.io/ggml-org/llama.cpp@sha256:..."   → "" (digest-pinned, no tag)
 //   - "library/nginx:latest"                    → "latest"
 //   - "library/nginx"                           → "" (no tag)

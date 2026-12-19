@@ -30,12 +30,12 @@ func TestCheck_WrongFormat(t *testing.T) {
 
 func TestCheck_RuntimeNotInSupportedList(t *testing.T) {
 	gpu := inventory.GPU{ID: "gpu.nvidia.0", Index: 0, Vendor: "nvidia", VRAMTotalMB: 16384}
-	rt := inventory.Runtime{ID: "ollama", GPUIDs: []string{}}
+	rt := inventory.Runtime{ID: "beellama", GPUIDs: []string{}}
 	mdl := inventory.Model{ID: "sglang", Format: "safetensors", SupportedRuntimes: []string{"sglang", "vllm"}}
 
 	c := Check(gpu, rt, mdl)
 	if c.Compatible {
-		t.Error("ollama should not be in supported runtimes for safetensors model")
+		t.Error("beellama should not be in supported runtimes for safetensors model")
 	}
 }
 
@@ -149,7 +149,7 @@ func TestMatrix_CountCompatible(t *testing.T) {
 	}
 	runtimes := []inventory.Runtime{
 		{ID: "sglang", GPUIDs: []string{"gpu.nvidia.0"}},
-		{ID: "ollama", GPUIDs: []string{}},
+		{ID: "beellama", GPUIDs: []string{}},
 	}
 	models := []inventory.Model{
 		{ID: "sglang", Format: "safetensors", SupportedRuntimes: []string{"sglang"}},

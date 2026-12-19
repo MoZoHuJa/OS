@@ -117,7 +117,9 @@ func TestPlan_PreferredRuntimeHealthy_IsHonored(t *testing.T) {
 	}
 }
 
-func TestPlan_PreferredCPURuntimeDown_FallsBack(t *testing.T) {
+func TestPlan_PreferredCPURuntimeDown_StaleRemovedRuntimeNotSelected(t *testing.T) {
+	// v21.2 C2a: beellama is the only CPU runtime left; a stale snapshot
+	// still carrying ollama must not resurrect it as the fallback.
 	runtimes := []inventory.Runtime{
 		{ID: "beellama", GPUIDs: nil, Running: false, Healthy: true},
 		{ID: "ollama", GPUIDs: nil, Running: true, Healthy: true},
@@ -138,17 +140,8 @@ func TestPlan_PreferredCPURuntimeDown_FallsBack(t *testing.T) {
 	}
 
 	plan := s.Plan(c)
-	if plan.SelectedRuntime != "ollama" {
-		t.Fatalf("expected ollama via CPU soft-hint fallback, got %q", plan.SelectedRuntime)
-	}
-	explains := false
-	for _, r := range plan.Reason {
-		if strings.Contains(r.Detail, "soft-hint fallback") {
-			explains = true
-		}
-	}
-	if !explains {
-		t.Fatalf("plan must explain the CPU fallback, got %+v", plan.Reason)
+	if plan.SelectedRuntime != "" || plan.SelectedModel != "" {
+		t.Fatalf("removed runtime must never be selected (fail-closed), got runtime=%q model=%q", plan.SelectedRuntime, plan.SelectedModel)
 	}
 }
 

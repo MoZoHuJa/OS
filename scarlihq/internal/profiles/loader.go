@@ -217,8 +217,8 @@ func validModeName(s string) bool {
 	return true
 }
 
-// validModelRef is the closed shape of a model reference: an Ollama-style
-// tag (qwen2.5:3b) or a HuggingFace-ish id segment (Qwen3-14B-AWQ).
+// validModelRef is the closed shape of a model reference: a colon-tagged
+// reference (qwen2.5:3b) or a HuggingFace-ish id segment (Qwen3-14B-AWQ).
 func validModelRef(s string) bool {
 	if s == "" || len(s) > 128 {
 		return false

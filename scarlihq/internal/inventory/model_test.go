@@ -109,7 +109,8 @@ func TestCollectModels_NeverReturnsNil(t *testing.T) {
 
 func TestCollectModels_ParsesRealSchema(t *testing.T) {
 	// Use a synthetic models.yaml that mirrors the schema of the real
-	// repo-root models.yaml (all 4 sections with realistic field values).
+	// repo-root models.yaml (3 live sections + a stale ollama section
+	// that must be ignored since v21.2).
 	yaml := `# Test models.yaml — synthetic copy of the repo's schema.
 sglang:
   model_path: "/models/Qwen3-14B-AWQ"
@@ -134,8 +135,8 @@ ollama:
 	withEnv(t, "SCARLIX_MODELS_YAML", path)
 
 	models := CollectModels()
-	if len(models) != 4 {
-		t.Fatalf("expected 4 models; got %d (%+v)", len(models), models)
+	if len(models) != 3 {
+		t.Fatalf("expected 3 models (stale ollama section ignored); got %d (%+v)", len(models), models)
 	}
 
 	// Spot-check each section.
@@ -208,28 +209,8 @@ ollama:
 		t.Errorf("beellama.SupportedRuntimes: got %v want [llamacpp]", beellama.SupportedRuntimes)
 	}
 
-	// ollama: no model_path; Present=false; Parameters parsed from model name.
-	ollama, ok := byID["ollama"]
-	if !ok {
-		t.Fatal("no ollama model in output")
-	}
-	if ollama.Path != "" {
-		t.Errorf("ollama.Path: got %q want empty (no model_path; pulled on demand)", ollama.Path)
-	}
-	if ollama.Parameters != "3B" {
-		t.Errorf("ollama.Parameters: got %q want 3B (parsed from qwen2.5:3b)", ollama.Parameters)
-	}
-	if ollama.ContextLength != 0 {
-		t.Errorf("ollama.ContextLength: got %d want 0 (no context_length key)", ollama.ContextLength)
-	}
-	if ollama.Quantization != "" {
-		t.Errorf("ollama.Quantization: got %q want empty (ollama quant is internal)", ollama.Quantization)
-	}
-	if ollama.Present {
-		t.Errorf("ollama.Present: got true want false (Path empty → no file to stat)")
-	}
-	if len(ollama.SupportedRuntimes) != 1 || ollama.SupportedRuntimes[0] != "ollama" {
-		t.Errorf("ollama.SupportedRuntimes: got %v want [ollama]", ollama.SupportedRuntimes)
+	if _, ok := byID["ollama"]; ok {
+		t.Fatal("stale ollama section must be ignored (removed in v21.2)")
 	}
 }
 
@@ -285,9 +266,8 @@ ollama:
 	if !byID["beellama"].Present {
 		t.Errorf("beellama.Present should be true (derived /models/<basename> file exists)")
 	}
-	// ollama has no path → always false.
-	if byID["ollama"].Present {
-		t.Errorf("ollama.Present should be false (no path)")
+	if _, ok := byID["ollama"]; ok {
+		t.Errorf("stale ollama section must be ignored (removed in v21.2)")
 	}
 }
 
@@ -297,7 +277,7 @@ func TestCollectModels_SkipsAbsentSections(t *testing.T) {
 	yaml := `sglang:
   model_path: "/models/Qwen3-14B-AWQ"
   context_length: 32768
-# (no vllm, beellama, or ollama sections)
+# (no vllm or beellama sections)
 `
 	path := writeTempYAML(t, yaml)
 	withEnv(t, "SCARLIX_MODELS_YAML", path)
@@ -313,7 +293,7 @@ func TestCollectModels_SkipsAbsentSections(t *testing.T) {
 
 func TestCollectModels_RealRepoYAML(t *testing.T) {
 	// When SCARLIX_REPO points at the actual repo, CollectModels should
-	// find the repo-root models.yaml and parse all 4 sections. This is
+	// find the repo-root models.yaml and parse all 3 sections. This is
 	// the integration test for the default-path fallback.
 	repo := os.Getenv("SCARLIX_REPO")
 	if repo == "" {
@@ -334,8 +314,8 @@ func TestCollectModels_RealRepoYAML(t *testing.T) {
 	withEnv(t, "SCARLIX_REPO", repo)
 
 	models := CollectModels()
-	if len(models) != 4 {
-		t.Fatalf("expected 4 models from repo models.yaml; got %d", len(models))
+	if len(models) != 3 {
+		t.Fatalf("expected 3 models from repo models.yaml; got %d", len(models))
 	}
 	// Spot-check: every model has a non-empty ID.
 	for _, m := range models {

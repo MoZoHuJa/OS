@@ -276,7 +276,7 @@ func TestPlanMethodGuard(t *testing.T) {
 }
 
 // TestPlanGetRegistryView: GET reports the policy + the CLOSED
-// capability registry (5 rows, sorted, each with its adapter note).
+// capability registry (4 rows, sorted, each with its adapter note).
 func TestPlanGetRegistryView(t *testing.T) {
 	mux := planTestServer(t)
 	rec, doc := planDo(t, mux, http.MethodGet, "/api/compute/plan", "")
@@ -284,8 +284,8 @@ func TestPlanGetRegistryView(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	backends, ok := doc["backends"].([]interface{})
-	if !ok || len(backends) != 5 {
-		t.Fatalf("the registry view must carry the 5 closed rows, got %v", doc["backends"])
+	if !ok || len(backends) != 4 {
+		t.Fatalf("the registry view must carry the 4 closed rows, got %v", doc["backends"])
 	}
 	first, _ := backends[0].(map[string]interface{})
 	if first["backend_id"] != "beellama" {

@@ -13,7 +13,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // wireRequest is the chat-completions body every tier of the real local
-// stack speaks: sglang, vllm, beellama (llama.cpp server) and ollama all
+// stack speaks: sglang, vllm and beellama (llama.cpp server) all
 // expose POST /v1/chat/completions with this shape. Streaming is
 // deliberately false — CF-2 chat is request/response; a streaming
 // surface would be a separate reviewed act.

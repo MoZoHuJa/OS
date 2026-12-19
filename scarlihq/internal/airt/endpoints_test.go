@@ -9,8 +9,8 @@ import (
 
 func TestDefaultEndpointsMatchAPIMap(t *testing.T) {
 	endpoints := DefaultEndpoints()
-	if len(endpoints) != 4 {
-		t.Fatalf("DefaultEndpoints must cover exactly the closed 4-tier stack, got %d entries", len(endpoints))
+	if len(endpoints) != 3 {
+		t.Fatalf("DefaultEndpoints must cover exactly the closed 3-tier stack, got %d entries", len(endpoints))
 	}
 	// The SCARLIX_API_MAP.md documented addresses — release-locked like
 	// DefaultFailoverOrder.
@@ -18,7 +18,6 @@ func TestDefaultEndpointsMatchAPIMap(t *testing.T) {
 		airuntime.ProviderSGLang:   "http://127.0.0.1:30000",
 		airuntime.ProviderVLLM:     "http://127.0.0.1:8089",
 		airuntime.ProviderBeeLlama: "http://127.0.0.1:11438",
-		airuntime.ProviderOllama:   "http://127.0.0.1:11435",
 	}
 	for p, w := range want {
 		if got := string(endpoints[p]); got != w {
@@ -37,11 +36,10 @@ func TestEndpointValidateAccepts(t *testing.T) {
 	ok := []string{
 		"http://127.0.0.1:30000",
 		"http://127.0.0.1:8089",
-		"http://localhost:11435",
+		"http://localhost:11438",
 		"http://127.0.0.1:11438",
 		"http://[::1]:8080",
-		"http://sglang:30000",       // docker service name (scarlix-net)
-		"http://ollama-agent:11434", // the real container name
+		"http://sglang:30000", // docker service name (scarlix-net)
 		"http://beellama:8080",
 		"http://vllm:8000",
 		"http://a1-b2:1234", // service-name charset, digits + hyphen
@@ -117,16 +115,30 @@ func TestEndpointsFromEnv(t *testing.T) {
 	}
 	// One override: applied, the rest default.
 	endpoints, err = EndpointsFromEnv(func(k string) string {
-		if k == "SCARLIHQ_AIRUNTIME_OLLAMA_URL" {
-			return "http://ollama-agent:11434"
+		if k == "SCARLIHQ_AIRUNTIME_BEELLAMA_URL" {
+			return "http://beellama:8080"
 		}
 		return ""
 	})
 	if err != nil {
 		t.Fatalf("valid override must apply, got %v", err)
 	}
-	if got := string(endpoints[airuntime.ProviderOllama]); got != "http://ollama-agent:11434" {
-		t.Fatalf("ollama override must apply, got %s", got)
+	if got := string(endpoints[airuntime.ProviderBeeLlama]); got != "http://beellama:8080" {
+		t.Fatalf("beellama override must apply, got %s", got)
+	}
+	// The removed ollama override (v21.2) is inert: no endpoint appears
+	// for a provider outside the closed enumeration.
+	endpoints, err = EndpointsFromEnv(func(k string) string {
+		if k == "SCARLIHQ_AIRUNTIME_OLLAMA_URL" {
+			return "http://ollama-agent:11434"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("stale ollama override must not break construction, got %v", err)
+	}
+	if _, ok := endpoints["ollama"]; ok || len(endpoints) != 3 {
+		t.Fatalf("removed provider must not reappear via env, got %v", endpoints)
 	}
 	if got := string(endpoints[airuntime.ProviderVLLM]); got != "http://127.0.0.1:8089" {
 		t.Fatalf("vllm default must stand, got %s", got)
@@ -170,7 +182,7 @@ func TestValidateEndpointSet(t *testing.T) {
 	}
 	// A foreign provider entry: rejected (the closed set only).
 	foreign := DefaultEndpoints()
-	foreign["openai"] = "http://127.0.0.1:1"
+	foreign["ollama"] = "http://127.0.0.1:11435" // removed in v21.2 — foreign now
 	err = validateEndpointSet(foreign)
 	if err == nil || !strings.Contains(err.Error(), "foreign provider") {
 		t.Fatalf("foreign provider must be rejected by name, got %v", err)

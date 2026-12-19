@@ -47,10 +47,10 @@ type handlerAI struct {
 	h *Handler
 }
 
-// aiStack wires a real Runtime over httptest servers: sglang + ollama
-// live chat servers, vllm + beellama dead ports. Register qwen3-14b on
-// all four tiers and observe sglang + ollama HEALTHY.
-func aiStack(t *testing.T, sglangStatus int, ollamaStatus int) *airt.Runtime {
+// aiStack wires a real Runtime over httptest servers: sglang + beellama
+// live chat servers, vllm dead port. Register qwen3-14b on all three
+// tiers and observe sglang + beellama HEALTHY.
+func aiStack(t *testing.T, sglangStatus int, beellamaStatus int) *airt.Runtime {
 	t.Helper()
 	sglang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
@@ -68,28 +68,27 @@ func aiStack(t *testing.T, sglangStatus int, ollamaStatus int) *airt.Runtime {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(sglang.Close)
-	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/tags" {
-			w.WriteHeader(ollamaStatus)
+	beellama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			w.WriteHeader(beellamaStatus)
 			return
 		}
 		if r.URL.Path == "/v1/chat/completions" {
-			if ollamaStatus != http.StatusOK {
-				http.Error(w, "tier down", ollamaStatus)
+			if beellamaStatus != http.StatusOK {
+				http.Error(w, "tier down", beellamaStatus)
 				return
 			}
-			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"answer from ollama"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1}}`)
+			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"answer from beellama"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1}}`)
 			return
 		}
 		http.NotFound(w, r)
 	}))
-	t.Cleanup(ollama.Close)
+	t.Cleanup(beellama.Close)
 	dead := "http://127.0.0.1:1" // port 1 on loopback: refused in practice
 	endpoints := map[airuntime.Provider]airt.Endpoint{
 		airuntime.ProviderSGLang:   airt.Endpoint(sglang.URL),
 		airuntime.ProviderVLLM:     airt.Endpoint(dead),
-		airuntime.ProviderBeeLlama: airt.Endpoint(dead),
-		airuntime.ProviderOllama:   airt.Endpoint(ollama.URL),
+		airuntime.ProviderBeeLlama: airt.Endpoint(beellama.URL),
 	}
 	adapters, prober, err := airt.NewLocalStack(endpoints, airt.DefaultAdapterTimeout)
 	if err != nil {
@@ -108,7 +107,7 @@ func aiStack(t *testing.T, sglangStatus int, ollamaStatus int) *airt.Runtime {
 	base := time.Now().UTC()
 	for i, p := range airuntime.AllProviders() {
 		state := airuntime.HealthUnavailable
-		if p == airuntime.ProviderSGLang || p == airuntime.ProviderOllama {
+		if p == airuntime.ProviderSGLang || p == airuntime.ProviderBeeLlama {
 			state = airuntime.HealthHealthy
 		}
 		// Firmly in the PAST: a probe round stamps time.Now(), and the
@@ -188,17 +187,17 @@ func TestAIHealthView(t *testing.T) {
 		t.Fatalf("health view: expected 200, got %d (%v)", code, body)
 	}
 	providers, ok := body["providers"].([]interface{})
-	if !ok || len(providers) != 4 {
+	if !ok || len(providers) != 3 {
 		t.Fatalf("the health view covers the whole closed stack, got %v", body)
 	}
-	// Tier order + the observed states (sglang/ollama HEALTHY serve;
-	// vllm/beellama UNAVAILABLE do not).
-	wantState := map[string]string{"sglang": "HEALTHY", "vllm": "UNAVAILABLE", "beellama": "UNAVAILABLE", "ollama": "HEALTHY"}
-	wantServes := map[string]bool{"sglang": true, "vllm": false, "beellama": false, "ollama": true}
-	wantTier := map[string]float64{"sglang": 1, "vllm": 2, "beellama": 3, "ollama": 4}
+	// Tier order + the observed states (sglang/beellama HEALTHY serve;
+	// vllm UNAVAILABLE does not).
+	wantState := map[string]string{"sglang": "HEALTHY", "vllm": "UNAVAILABLE", "beellama": "HEALTHY"}
+	wantServes := map[string]bool{"sglang": true, "vllm": false, "beellama": true}
+	wantTier := map[string]float64{"sglang": 1, "vllm": 2, "beellama": 3}
 	for i, entry := range providers {
 		e := entry.(map[string]interface{})
-		want := []string{"sglang", "vllm", "beellama", "ollama"}[i]
+		want := []string{"sglang", "vllm", "beellama"}[i]
 		if e["provider"] != want {
 			t.Fatalf("health view must be tier-ordered at %d: want %s, got %v", i, want, e["provider"])
 		}
@@ -218,26 +217,31 @@ func TestAIModelsListAndRegister(t *testing.T) {
 	mux := newAIRuntimeTestMux(t, func(h *handlerAI) *airt.Runtime {
 		return aiStack(t, http.StatusOK, http.StatusOK)
 	})
-	// Listing: the bootstrapped registry (qwen3-14b on all four tiers).
+	// Listing: the bootstrapped registry (qwen3-14b on all three tiers).
 	code, body := aiRequest(t, mux, http.MethodGet, "/api/ai/models", "")
 	if code != http.StatusOK {
 		t.Fatalf("models list: expected 200, got %d (%v)", code, body)
 	}
-	if count := body["count"]; count != float64(4) {
-		t.Fatalf("four providers serve the bootstrapped model, got %v", count)
+	if count := body["count"]; count != float64(3) {
+		t.Fatalf("three providers serve the bootstrapped model, got %v", count)
 	}
 	// The operator act: register a second model on the CPU fallback.
-	code, body = aiRequest(t, mux, http.MethodPost, "/api/ai/models", `{"provider":"ollama","model":"qwen3:4b"}`)
+	code, body = aiRequest(t, mux, http.MethodPost, "/api/ai/models", `{"provider":"beellama","model":"qwen3:4b"}`)
 	if code != http.StatusCreated {
 		t.Fatalf("register: expected 201, got %d (%v)", code, body)
 	}
-	if body["provider"] != "ollama" || body["model"] != "qwen3:4b" || body["tier"] != float64(4) {
+	if body["provider"] != "beellama" || body["model"] != "qwen3:4b" || body["tier"] != float64(3) {
 		t.Fatalf("the registration must be acknowledged w/ attribution, got %v", body)
 	}
 	// Duplicate: 409 (one registration is one declaration).
-	code, _ = aiRequest(t, mux, http.MethodPost, "/api/ai/models", `{"provider":"ollama","model":"qwen3:4b"}`)
+	code, _ = aiRequest(t, mux, http.MethodPost, "/api/ai/models", `{"provider":"beellama","model":"qwen3:4b"}`)
 	if code != http.StatusConflict {
 		t.Fatalf("duplicate registration: expected 409, got %d", code)
+	}
+	// Removed provider: 400 — ollama left the enumeration in v21.2.
+	code, _ = aiRequest(t, mux, http.MethodPost, "/api/ai/models", `{"provider":"ollama","model":"qwen3:4b"}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("the removed ollama provider: expected 400, got %d", code)
 	}
 	// Foreign provider: 400 — the closed enumeration holds through the API.
 	code, _ = aiRequest(t, mux, http.MethodPost, "/api/ai/models", `{"provider":"openai","model":"gpt-4"}`)
@@ -258,8 +262,8 @@ func TestAIModelsListAndRegister(t *testing.T) {
 
 func TestAIProbeRound(t *testing.T) {
 	mux := newAIRuntimeTestMux(t, func(h *handlerAI) *airt.Runtime {
-		// sglang stands but is unready (503 → DEGRADED); ollama healthy;
-		// vllm + beellama dead (refused → UNAVAILABLE).
+		// sglang stands but is unready (503 → DEGRADED); beellama healthy;
+		// vllm dead (refused → UNAVAILABLE).
 		return aiStack(t, http.StatusServiceUnavailable, http.StatusOK)
 	})
 	code, body := aiRequest(t, mux, http.MethodPost, "/api/ai/probe", "")
@@ -267,10 +271,10 @@ func TestAIProbeRound(t *testing.T) {
 		t.Fatalf("probe: expected 200, got %d (%v)", code, body)
 	}
 	observations, ok := body["observations"].([]interface{})
-	if !ok || len(observations) != 4 {
-		t.Fatalf("a probe round observes all four tiers, got %v", body)
+	if !ok || len(observations) != 3 {
+		t.Fatalf("a probe round observes all three tiers, got %v", body)
 	}
-	want := map[string]string{"sglang": "DEGRADED", "vllm": "UNAVAILABLE", "beellama": "UNAVAILABLE", "ollama": "HEALTHY"}
+	want := map[string]string{"sglang": "DEGRADED", "vllm": "UNAVAILABLE", "beellama": "HEALTHY"}
 	for _, o := range observations {
 		obs := o.(map[string]interface{})
 		p := obs["provider"].(string)
@@ -328,7 +332,7 @@ func TestAIChatPrimaryAnswers(t *testing.T) {
 }
 
 func TestAIChatFailoverAttribution(t *testing.T) {
-	// The primary is down (500 on chat): the plan walks to the tier-4 CPU
+	// The primary is down (500 on chat): the plan walks to the CPU
 	// fallback — the caller SEES the failover.
 	mux := newAIRuntimeTestMux(t, func(h *handlerAI) *airt.Runtime {
 		return aiStack(t, http.StatusInternalServerError, http.StatusOK)
@@ -337,7 +341,7 @@ func TestAIChatFailoverAttribution(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("chat must succeed through the fallback, got %d (%v)", code, body)
 	}
-	if body["provider"] != "ollama" {
+	if body["provider"] != "beellama" {
 		t.Fatalf("the fallback must answer w/ attribution, got %v", body["provider"])
 	}
 	attempts := body["attempts"].([]interface{})
@@ -352,7 +356,7 @@ func TestAIChatFailoverAttribution(t *testing.T) {
 		t.Fatal("fail-closed, not fail-blind: the attempt error is required")
 	}
 	msg := body["message"].(map[string]interface{})
-	if msg["content"] != "answer from ollama" {
+	if msg["content"] != "answer from beellama" {
 		t.Fatalf("the fallback's answer must ride the response, got %v", msg)
 	}
 }
@@ -367,7 +371,7 @@ func TestAIChatAllTiersFailed(t *testing.T) {
 	}
 	attempts, ok := body["attempts"].([]interface{})
 	if !ok || len(attempts) != 2 {
-		t.Fatalf("the attempts ride the error (sglang + ollama were serving), got %v", body)
+		t.Fatalf("the attempts ride the error (sglang + beellama were serving), got %v", body)
 	}
 }
 
@@ -412,7 +416,7 @@ func TestAIChatNoRoute(t *testing.T) {
 		t.Fatalf("no route: expected 503, got %d (%v)", code, body)
 	}
 	skips, ok := body["skips"].([]interface{})
-	if !ok || len(skips) != 4 {
+	if !ok || len(skips) != 3 {
 		t.Fatalf("the skips ride the no-route error (fail-closed, not fail-blind), got %v", body)
 	}
 	for _, s := range skips {
@@ -504,7 +508,7 @@ func aiChatDo(t *testing.T, mux *http.ServeMux, body string) (int, map[string]in
 // ---------------------------------------------------------------------------
 
 // aiTightBudgetStack wires a REAL runtime whose end-to-end budget is a
-// deliberate 150ms over four hanging tiers (per-attempt 10s): the budget,
+// deliberate 150ms over hanging tiers (per-attempt 10s): the budget,
 // not the per-attempt bound, must expire first — the handler's job is to
 // report it as a deliberate 504, never as a generic 502 and never by the
 // socket write deadline.
@@ -525,7 +529,6 @@ func aiTightBudgetStack(t *testing.T) *airt.Runtime {
 		airuntime.ProviderSGLang:   airt.Endpoint(hang.URL),
 		airuntime.ProviderVLLM:     airt.Endpoint(dead),
 		airuntime.ProviderBeeLlama: airt.Endpoint(dead),
-		airuntime.ProviderOllama:   airt.Endpoint(hang.URL),
 	}
 	adapters, prober, err := airt.NewLocalStack(endpoints, 10*time.Second)
 	if err != nil {
@@ -602,7 +605,6 @@ func TestAIChatSlowButLegitAnswerSucceeds(t *testing.T) {
 		airuntime.ProviderSGLang:   airt.Endpoint(slow.URL),
 		airuntime.ProviderVLLM:     airt.Endpoint(dead),
 		airuntime.ProviderBeeLlama: airt.Endpoint(dead),
-		airuntime.ProviderOllama:   airt.Endpoint(dead),
 	}
 	adapters, prober, err := airt.NewLocalStack(endpoints, airt.DefaultAdapterTimeout)
 	if err != nil {
@@ -656,7 +658,6 @@ func TestAIChatRedirectNeverFollowed(t *testing.T) {
 		airuntime.ProviderSGLang:   airt.Endpoint(origin.URL),
 		airuntime.ProviderVLLM:     airt.Endpoint(dead),
 		airuntime.ProviderBeeLlama: airt.Endpoint(dead),
-		airuntime.ProviderOllama:   airt.Endpoint(dead),
 	}
 	adapters, prober, err := airt.NewLocalStack(endpoints, 2*time.Second)
 	if err != nil {

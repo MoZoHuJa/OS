@@ -68,7 +68,7 @@ func (f *fakeAdapter) callCount() int {
 	return f.calls
 }
 
-// newFakeStack builds the runtime over four fake adapters with the model
+// newFakeStack builds the runtime over three fake adapters with the model
 // registered on all tiers and all tiers observed HEALTHY.
 func newFakeStack(t *testing.T, fakes map[airuntime.Provider]*fakeAdapter) (*Runtime, *airuntime.ModelRegistry, *airuntime.HealthTable) {
 	t.Helper()
@@ -102,7 +102,7 @@ func newFakeStack(t *testing.T, fakes map[airuntime.Provider]*fakeAdapter) (*Run
 	return runtime, registry, table
 }
 
-func fourFakes() map[airuntime.Provider]*fakeAdapter {
+func threeFakes() map[airuntime.Provider]*fakeAdapter {
 	respond := func(p airuntime.Provider) *fakeAdapter {
 		return &fakeAdapter{provider: p, response: airuntime.Response{
 			Message: airuntime.Message{Role: airuntime.RoleAssistant, Content: fmt.Sprintf("answer from %s", p)},
@@ -114,7 +114,6 @@ func fourFakes() map[airuntime.Provider]*fakeAdapter {
 		airuntime.ProviderSGLang:   respond(airuntime.ProviderSGLang),
 		airuntime.ProviderVLLM:     respond(airuntime.ProviderVLLM),
 		airuntime.ProviderBeeLlama: respond(airuntime.ProviderBeeLlama),
-		airuntime.ProviderOllama:   respond(airuntime.ProviderOllama),
 	}
 }
 
@@ -126,7 +125,7 @@ func validChatRequest() airuntime.Request {
 }
 
 func TestRuntimeConstructionFailClosed(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	adapters := make(map[airuntime.Provider]Adapter)
 	for p, f := range fakes {
 		adapters[p] = f
@@ -188,7 +187,7 @@ func TestRuntimeConstructionFailClosed(t *testing.T) {
 }
 
 func TestRuntimeChatPrimaryAnswers(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	runtime, _, _ := newFakeStack(t, fakes)
 	outcome, err := runtime.Chat(context.Background(), validChatRequest())
 	if err != nil {
@@ -219,7 +218,7 @@ func TestRuntimeChatPrimaryAnswers(t *testing.T) {
 }
 
 func TestRuntimeChatFailoverToFallback(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	// The primary fails; the plan walks to the next serving tier.
 	fakes[airuntime.ProviderSGLang].err = errors.New("boom: HTTP 500")
 	runtime, _, _ := newFakeStack(t, fakes)
@@ -246,22 +245,21 @@ func TestRuntimeChatFailoverToFallback(t *testing.T) {
 }
 
 func TestRuntimeChatMultiTierFailover(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	fakes[airuntime.ProviderSGLang].err = errors.New("down")
 	fakes[airuntime.ProviderVLLM].err = errors.New("down")
-	fakes[airuntime.ProviderBeeLlama].err = errors.New("down")
 	runtime, _, _ := newFakeStack(t, fakes)
 	outcome, err := runtime.Chat(context.Background(), validChatRequest())
 	if err != nil {
-		t.Fatalf("the tier-4 CPU fallback must catch the stack: %v", err)
+		t.Fatalf("the CPU fallback must catch the stack: %v", err)
 	}
-	if outcome.Response.Provider != airuntime.ProviderOllama {
-		t.Fatalf("ollama (tier 4) must answer, got %s", outcome.Response.Provider)
+	if outcome.Response.Provider != airuntime.ProviderBeeLlama {
+		t.Fatalf("beellama (CPU tier) must answer, got %s", outcome.Response.Provider)
 	}
-	if len(outcome.Attempts) != 3 {
-		t.Fatalf("three failed tiers must be recorded in plan order, got %d", len(outcome.Attempts))
+	if len(outcome.Attempts) != 2 {
+		t.Fatalf("two failed tiers must be recorded in plan order, got %d", len(outcome.Attempts))
 	}
-	want := []airuntime.Provider{airuntime.ProviderSGLang, airuntime.ProviderVLLM, airuntime.ProviderBeeLlama}
+	want := []airuntime.Provider{airuntime.ProviderSGLang, airuntime.ProviderVLLM}
 	for i, p := range want {
 		if outcome.Attempts[i].Provider != p {
 			t.Fatalf("attempt %d must be %s (plan order), got %s", i, p, outcome.Attempts[i].Provider)
@@ -270,7 +268,7 @@ func TestRuntimeChatMultiTierFailover(t *testing.T) {
 }
 
 func TestRuntimeChatAllAdaptersFailed(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	for _, f := range fakes {
 		f.err = errors.New("down")
 	}
@@ -279,7 +277,7 @@ func TestRuntimeChatAllAdaptersFailed(t *testing.T) {
 	if !errors.Is(err, ErrAllAdaptersFailed) {
 		t.Fatalf("all tiers failing must be ErrAllAdaptersFailed, got %v", err)
 	}
-	if len(outcome.Attempts) != 4 {
+	if len(outcome.Attempts) != 3 {
 		t.Fatalf("the attempts return alongside the error (fail-closed, not fail-blind), got %d", len(outcome.Attempts))
 	}
 	if outcome.Response.Provider != "" {
@@ -288,7 +286,7 @@ func TestRuntimeChatAllAdaptersFailed(t *testing.T) {
 }
 
 func TestRuntimeChatUnknownModel(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	runtime, _, _ := newFakeStack(t, fakes)
 	req := validChatRequest()
 	req.Model = "never-registered"
@@ -306,7 +304,7 @@ func TestRuntimeChatUnknownModel(t *testing.T) {
 }
 
 func TestRuntimeChatNoRouteCarriesSkips(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	registry, err := airuntime.NewModelRegistry(4)
 	if err != nil {
 		t.Fatalf("registry: %v", err)
@@ -331,7 +329,7 @@ func TestRuntimeChatNoRouteCarriesSkips(t *testing.T) {
 	if !errors.Is(err, airuntime.ErrNoRoute) {
 		t.Fatalf("all-UNKNOWN must surface the router's ErrNoRoute, got %v", err)
 	}
-	if len(outcome.Skips) != 4 {
+	if len(outcome.Skips) != 3 {
 		t.Fatalf("the skips ride along in the outcome (fail-closed, not fail-blind), got %d", len(outcome.Skips))
 	}
 	for _, skip := range outcome.Skips {
@@ -348,7 +346,7 @@ func TestRuntimeChatNoRouteCarriesSkips(t *testing.T) {
 }
 
 func TestRuntimeChatInvalidRequest(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	runtime, _, _ := newFakeStack(t, fakes)
 	bad := airuntime.Request{Model: "qwen3-14b", Messages: nil}
 	if _, err := runtime.Chat(context.Background(), bad); err == nil {
@@ -357,7 +355,7 @@ func TestRuntimeChatInvalidRequest(t *testing.T) {
 }
 
 func TestRuntimeChatReplansFromLiveState(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	runtime, _, table := newFakeStack(t, fakes)
 	// First chat: the primary answers.
 	if _, err := runtime.Chat(context.Background(), validChatRequest()); err != nil {
@@ -403,7 +401,7 @@ func (m *mutatingAdapter) Chat(ctx context.Context, req airuntime.Request) (airu
 }
 
 func TestRuntimeChatRequestCopyIsolation(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	adapters := make(map[airuntime.Provider]Adapter)
 	for p, f := range fakes {
 		adapters[p] = f
@@ -447,7 +445,7 @@ func TestRuntimeChatRequestCopyIsolation(t *testing.T) {
 }
 
 func TestRuntimeChatConcurrent(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	// The primary fails under concurrency: every caller failovers.
 	fakes[airuntime.ProviderSGLang].err = errors.New("primary flaky")
 	runtime, _, _ := newFakeStack(t, fakes)
@@ -473,22 +471,25 @@ func TestRuntimeChatConcurrent(t *testing.T) {
 }
 
 func TestRuntimeRegisterPassthrough(t *testing.T) {
-	fakes := fourFakes()
-	runtime, _, _ := newFakeStack(t, fakes) // qwen3-14b on all four tiers
-	if err := runtime.Register(airuntime.ProviderOllama, "qwen3:4b"); err != nil {
+	fakes := threeFakes()
+	runtime, _, _ := newFakeStack(t, fakes) // qwen3-14b on all three tiers
+	if err := runtime.Register(airuntime.ProviderBeeLlama, "qwen3:4b"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	// Duplicate: the registry's own rejection surfaces unchanged.
-	if err := runtime.Register(airuntime.ProviderOllama, "qwen3:4b"); !errors.Is(err, airuntime.ErrDuplicateRegistration) {
+	if err := runtime.Register(airuntime.ProviderBeeLlama, "qwen3:4b"); !errors.Is(err, airuntime.ErrDuplicateRegistration) {
 		t.Fatalf("duplicate registration must surface ErrDuplicateRegistration, got %v", err)
 	}
 	// Invalid provider: closed enumeration holds through the passthrough.
 	if err := runtime.Register("openai", "gpt-4"); err == nil {
 		t.Fatal("a foreign provider must be rejected through the passthrough")
 	}
+	if err := runtime.Register("ollama", "qwen3:4b"); err == nil {
+		t.Fatal("the removed ollama provider must be rejected through the passthrough (v21.2 C2a)")
+	}
 	listing := runtime.RegistryView()
-	if len(listing) != 4 {
-		t.Fatalf("registry view must list all four serving providers, got %d", len(listing))
+	if len(listing) != 3 {
+		t.Fatalf("registry view must list all three serving providers, got %d", len(listing))
 	}
 	// Tier order.
 	for i, p := range airuntime.AllProviders() {
@@ -496,19 +497,19 @@ func TestRuntimeRegisterPassthrough(t *testing.T) {
 			t.Fatalf("registry view must be tier-ordered at %d: want %s, got %s", i, p, listing[i].Provider)
 		}
 	}
-	// Ollama serves both models, ascending lexical order.
-	ollama := listing[3]
-	if len(ollama.Models) != 2 || string(ollama.Models[0]) != "qwen3-14b" || string(ollama.Models[1]) != "qwen3:4b" {
-		t.Fatalf("ollama must list its models ascending, got %v", ollama.Models)
+	// BeeLlama serves both models, ascending lexical order.
+	beellama := listing[2]
+	if len(beellama.Models) != 2 || string(beellama.Models[0]) != "qwen3-14b" || string(beellama.Models[1]) != "qwen3:4b" {
+		t.Fatalf("beellama must list its models ascending, got %v", beellama.Models)
 	}
 }
 
 func TestRuntimeHealthView(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	runtime, _, table := newFakeStack(t, fakes)
-	// Fresh view: all four HEALTHY, tier order, all serving.
+	// Fresh view: all three HEALTHY, tier order, all serving.
 	view := runtime.HealthView()
-	if len(view) != 4 {
+	if len(view) != 3 {
 		t.Fatalf("the health view covers the whole closed stack, got %d", len(view))
 	}
 	for i, p := range airuntime.AllProviders() {
@@ -554,13 +555,13 @@ func TestRuntimeHealthView(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // TestChatBudgetArithmetic: the budget is per-attempt × the closed
-// four-tier set — the complete honest failover walk, one named number.
+// three-tier set — the complete honest failover walk, one named number.
 func TestChatBudgetArithmetic(t *testing.T) {
-	if got := ChatBudget(30 * time.Second); got != 120*time.Second {
-		t.Fatalf("ChatBudget(30s) must be 120s (4 tiers x 30s), got %s", got)
+	if got := ChatBudget(30 * time.Second); got != 90*time.Second {
+		t.Fatalf("ChatBudget(30s) must be 90s (3 tiers x 30s), got %s", got)
 	}
-	if got := ChatBudget(time.Second); got != 4*time.Second {
-		t.Fatalf("ChatBudget(1s) must be 4s, got %s", got)
+	if got := ChatBudget(time.Second); got != 3*time.Second {
+		t.Fatalf("ChatBudget(1s) must be 3s, got %s", got)
 	}
 	if got := ChatBudget(0); got != 0 {
 		t.Fatalf("ChatBudget(0) must stay 0 — NewRuntime rejects it by name (got %s)", got)
@@ -573,7 +574,7 @@ func TestChatBudgetArithmetic(t *testing.T) {
 // its delay; the fallback answers immediately; the walk stays far below
 // the budget; attribution names the fallback.
 func TestRuntimeChatBudgetFailoverWithinBudget(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	fakes[airuntime.ProviderSGLang].delay = 80 * time.Millisecond
 	fakes[airuntime.ProviderSGLang].err = errors.New("primary tier failed after its delay")
 	runtime, _, _ := newFakeStack(t, fakes)
@@ -599,7 +600,7 @@ func TestRuntimeChatBudgetFailoverWithinBudget(t *testing.T) {
 // within the budget — succeeds (KPK-02 acceptance 3: the budget is a
 // budget, not a race; a legitimate slow local generation is an answer).
 func TestRuntimeChatBudgetSlowButLegit(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	for p := range fakes {
 		fakes[p].delay = 250 * time.Millisecond
 	}
@@ -624,7 +625,7 @@ func TestRuntimeChatBudgetSlowButLegit(t *testing.T) {
 // a deliberate timeout, never a socket write deadline artifact, never a
 // generic all-failed masquerade).
 func TestRuntimeChatBudgetExpires(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	for p := range fakes {
 		fakes[p].hang = true
 	}
@@ -650,7 +651,7 @@ func TestRuntimeChatBudgetExpires(t *testing.T) {
 // TestRuntimeChatBudgetAlreadyExpired: an already-expired context answers
 // ErrBudgetExpired immediately — no attempt is made, none is fabricated.
 func TestRuntimeChatBudgetAlreadyExpired(t *testing.T) {
-	fakes := fourFakes()
+	fakes := threeFakes()
 	runtime, _, _ := newFakeStack(t, fakes)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 	defer cancel()
@@ -668,7 +669,7 @@ func TestRuntimeChatBudgetAlreadyExpired(t *testing.T) {
 // TestRuntimeChatBudgetAccessor: the runtime carries its budget — the
 // number the API layer imposes as the request deadline (KPK-02).
 func TestRuntimeChatBudgetAccessor(t *testing.T) {
-	runtime, _, _ := newFakeStack(t, fourFakes())
+	runtime, _, _ := newFakeStack(t, threeFakes())
 	if runtime.ChatBudget() != ChatBudget(DefaultAdapterTimeout) {
 		t.Fatalf("the runtime must expose the budget it was constructed with, got %s", runtime.ChatBudget())
 	}

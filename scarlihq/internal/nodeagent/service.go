@@ -142,7 +142,7 @@ func (s *AgentService) Start(ctx context.Context, cmd StartCommand) (ExecutionRe
 	}
 
 	// Gate 3 — the closed runtime allowlist (the Resource Contract's
-	// allowlist — sglang/vllm/beellama/ollama/litellm; never a caller
+	// allowlist — sglang/vllm/beellama; never a caller
 	// choice).
 	if !allowedRuntime(cmd.RuntimeID) {
 		return ExecutionRecord{}, fmt.Errorf("%w: %q", ErrRuntimeNotAllowed, cmd.RuntimeID)
@@ -299,7 +299,7 @@ func (s *AgentService) persistMirrorLocked() error {
 
 // allowedRuntime is the closed runtime allowlist — delegated to the
 // Resource Contract (the repo's single source of truth: sglang, vllm,
-// beellama, ollama, litellm; the allowlist is CODE, never config).
+// beellama; the allowlist is CODE, never config).
 func allowedRuntime(id string) bool {
 	return contract.IsSupportedRuntime(id)
 }

@@ -55,10 +55,10 @@ var (
 	ErrNilRuntimeInput = errors.New("airt: nil runtime input (registry, health table and prober are required)")
 
 	// ErrIncompleteAdapterSet is returned when the adapter set does not
-	// cover exactly the closed four-provider local stack. All four tiers
+	// cover exactly the closed three-provider local stack. All three tiers
 	// are ALWAYS constructed — health gates routing, construction does
 	// not (a missing tier would be a silent fail-open hole in failover).
-	ErrIncompleteAdapterSet = errors.New("airt: adapters must cover exactly the closed local stack (sglang/vllm/beellama/ollama)")
+	ErrIncompleteAdapterSet = errors.New("airt: adapters must cover exactly the closed local stack (sglang/vllm/beellama)")
 
 	// ErrBudgetExpired is returned when the END-TO-END chat budget (the
 	// request context deadline the API layer imposes — ChatBudget(per-

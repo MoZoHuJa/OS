@@ -31,17 +31,11 @@ const DefaultProbeTimeout = 5 * time.Second
 const probeRoundBudget = 2 * DefaultProbeTimeout
 
 // probePath is the health surface per provider, exactly as the stack
-// documents it (SCARLIX_API_MAP.md + the compose healthchecks): the
-// three GPU/CPU servers expose /health; ollama exposes /api/tags (its
-// own healthcheck is `ollama list`, the HTTP shape of that is the tags
-// listing).
+// documents it (SCARLIX_API_MAP.md + the compose healthchecks): every
+// remaining GPU/CPU server exposes /health. (Ollama's /api/tags surface
+// left with the provider in v21.2.)
 func probePath(p airuntime.Provider) string {
-	switch p {
-	case airuntime.ProviderOllama:
-		return "/api/tags"
-	default:
-		return "/health"
-	}
+	return "/health"
 }
 
 // Prober produces the observations the CF-1 health table feeds on. The
@@ -66,7 +60,7 @@ type Prober struct {
 }
 
 // NewProber constructs the prober over a COMPLETE endpoint set (exactly
-// the closed four-provider stack — validated, fail-closed) with the
+// the closed three-provider stack — validated, fail-closed) with the
 // given per-attempt timeout. The HTTP client is the local-only shape
 // (newLocalClient — no redirects, no ambient proxy, dial-guarded over
 // the endpoint set's hosts; KPK-01, v19.6.3): probes carry no chat

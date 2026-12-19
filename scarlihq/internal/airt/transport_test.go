@@ -104,7 +104,7 @@ func TestProbeDoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, destination.URL+"/health", http.StatusTemporaryRedirect)
 	}))
 	defer origin.Close()
-	endpoints := endpointsFromServers(t, origin.URL, origin.URL, origin.URL, origin.URL)
+	endpoints := endpointsFromServers(t, origin.URL, origin.URL, origin.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -166,7 +166,7 @@ func TestLocalTransportIgnoresAmbientProxy(t *testing.T) {
 		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"direct"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
 	}))
 	defer tier.Close()
-	adapter, err := NewLocalAdapter(airuntime.ProviderOllama, Endpoint(tier.URL), DefaultAdapterTimeout)
+	adapter, err := NewLocalAdapter(airuntime.ProviderBeeLlama, Endpoint(tier.URL), DefaultAdapterTimeout)
 	if err != nil {
 		t.Fatalf("adapter: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestLocalTransportIgnoresAmbientProxy(t *testing.T) {
 	}
 
 	// The prober: same contract on the probe path.
-	endpoints := endpointsFromServers(t, tier.URL, tier.URL, tier.URL, tier.URL)
+	endpoints := endpointsFromServers(t, tier.URL, tier.URL, tier.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -224,7 +224,7 @@ func TestLocalTransportDialGuard(t *testing.T) {
 // always; configured single-label service names when configured; dotted
 // public hosts and unconfigured names never.
 func TestIsLocalDialTarget(t *testing.T) {
-	allowed := map[string]struct{}{"sglang": {}, "ollama-agent": {}}
+	allowed := map[string]struct{}{"sglang": {}, "beellama": {}}
 	cases := []struct {
 		host string
 		want bool
@@ -235,7 +235,7 @@ func TestIsLocalDialTarget(t *testing.T) {
 		{"[::1]", true},
 		{"sglang", true},
 		{"SGLANG", true}, // case-folded, like the endpoint validator
-		{"ollama-agent", true},
+		{"beellama", true},
 		{"vllm", false},           // a service name, but NOT configured here
 		{"api.openai.com", false}, // the cloud-gateway shape, never
 		{"172.17.0.9", false},     // a container IP is not a loopback literal
@@ -249,7 +249,7 @@ func TestIsLocalDialTarget(t *testing.T) {
 }
 
 // TestEndpointHostSets: the allowed-dial sets extract exactly the
-// configured hosts (one for a single-tier adapter, all four for the
+// configured hosts (one for a single-tier adapter, all three for the
 // prober).
 func TestEndpointHostSets(t *testing.T) {
 	single := endpointHostSet(Endpoint("http://sglang:30000"))
@@ -312,13 +312,11 @@ func TestLocalStackShareNoClientState(t *testing.T) {
 		airuntime.ProviderSGLang:   Endpoint(first.URL),
 		airuntime.ProviderVLLM:     Endpoint(first.URL),
 		airuntime.ProviderBeeLlama: Endpoint(first.URL),
-		airuntime.ProviderOllama:   Endpoint(first.URL),
 	}
 	epsB := map[airuntime.Provider]Endpoint{
 		airuntime.ProviderSGLang:   Endpoint(second.URL),
 		airuntime.ProviderVLLM:     Endpoint(second.URL),
 		airuntime.ProviderBeeLlama: Endpoint(second.URL),
-		airuntime.ProviderOllama:   Endpoint(second.URL),
 	}
 	adaptersA, proberA, err := NewLocalStack(epsA, DefaultAdapterTimeout)
 	if err != nil {
@@ -422,19 +420,19 @@ func TestDialGuardResolvesValidatesAndPins(t *testing.T) {
 // is a member of the validated set (the multi-address resilience of the
 // plain dialer, without ever dialing an unvalidated destination).
 func TestDialGuardPinsAcrossApprovedAnswers(t *testing.T) {
-	allowed := map[string]struct{}{"ollama-agent": {}}
+	allowed := map[string]struct{}{"beellama": {}}
 	trusted := []*net.IPNet{mustCIDR(t, "172.18.0.0/16")}
-	resolver := staticResolver{"ollama-agent": {mustIP(t, "172.18.0.9"), mustIP(t, "172.18.0.10")}}
+	resolver := staticResolver{"beellama": {mustIP(t, "172.18.0.9"), mustIP(t, "172.18.0.10")}}
 	rec := &recordingDial{}
 	transport := newLocalTransportDialing(allowed, trusted, resolver.resolve, rec.dial)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	conn, err := transport.DialContext(ctx, "tcp", "ollama-agent:11434")
+	conn, err := transport.DialContext(ctx, "tcp", "beellama:8080")
 	if err != nil {
 		t.Fatalf("the first approved address must connect: %v", err)
 	}
 	defer conn.Close()
-	if len(rec.dialed) != 1 || rec.dialed[0] != "172.18.0.9:11434" {
+	if len(rec.dialed) != 1 || rec.dialed[0] != "172.18.0.9:8080" {
 		t.Fatalf("resolver order — the first approved address dials first, got %v", rec.dialed)
 	}
 	// A dead first address falls through to the second APPROVED one —
@@ -442,7 +440,7 @@ func TestDialGuardPinsAcrossApprovedAnswers(t *testing.T) {
 	rec2 := &recordingDial{}
 	deadFirst := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		rec2.dialed = append(rec2.dialed, addr)
-		if addr == "172.18.0.9:11434" {
+		if addr == "172.18.0.9:8080" {
 			return nil, fmt.Errorf("connection refused (first approved address dead)")
 		}
 		server, client := net.Pipe()
@@ -450,12 +448,12 @@ func TestDialGuardPinsAcrossApprovedAnswers(t *testing.T) {
 		return client, nil
 	}
 	transport2 := newLocalTransportDialing(allowed, trusted, resolver.resolve, deadFirst)
-	conn2, err := transport2.DialContext(ctx, "tcp", "ollama-agent:11434")
+	conn2, err := transport2.DialContext(ctx, "tcp", "beellama:8080")
 	if err != nil {
 		t.Fatalf("the second approved address must carry the connection: %v", err)
 	}
 	defer conn2.Close()
-	if len(rec2.dialed) != 2 || rec2.dialed[0] != "172.18.0.9:11434" || rec2.dialed[1] != "172.18.0.10:11434" {
+	if len(rec2.dialed) != 2 || rec2.dialed[0] != "172.18.0.9:8080" || rec2.dialed[1] != "172.18.0.10:8080" {
 		t.Fatalf("approved addresses dial in resolver order until one connects, got %v", rec2.dialed)
 	}
 }
@@ -789,7 +787,7 @@ func TestUndeclaredServiceNameEndpoints(t *testing.T) {
 		t.Fatalf("only the service-name endpoint (sglang) is undeclared-by-shape, got %v", got)
 	}
 	if got := UndeclaredServiceNameEndpoints(map[airuntime.Provider]Endpoint{
-		airuntime.ProviderOllama: Endpoint("http://127.0.0.1:11435"),
+		airuntime.ProviderBeeLlama: Endpoint("http://127.0.0.1:11438"),
 	}); len(got) != 0 {
 		t.Fatalf("an all-literal endpoint set reports nothing, got %v", got)
 	}
@@ -901,7 +899,6 @@ func TestNameEndpointDialTrustConstruction(t *testing.T) {
 		airuntime.ProviderSGLang:   "http://sglang:30000",
 		airuntime.ProviderVLLM:     "http://vllm:8000",
 		airuntime.ProviderBeeLlama: "http://beellama:8080",
-		airuntime.ProviderOllama:   "http://ollama-agent:11434",
 	}
 	// No option → the Docker default pools carry the names.
 	if _, _, err := NewLocalStack(nameEndpoints, DefaultAdapterTimeout); err != nil {
@@ -923,7 +920,6 @@ func TestNameEndpointDialTrustConstruction(t *testing.T) {
 		airuntime.ProviderSGLang:   "http://localhost:30000",
 		airuntime.ProviderVLLM:     "http://localhost:8000",
 		airuntime.ProviderBeeLlama: "http://localhost:8080",
-		airuntime.ProviderOllama:   "http://localhost:11434",
 	}
 	if _, _, err := NewLocalStack(localhostEndpoints, DefaultAdapterTimeout, WithTrustedDialCIDRs(nil)); err != nil {
 		t.Fatalf("localhost endpoints construct under loopback-only trust: %v", err)
@@ -933,7 +929,6 @@ func TestNameEndpointDialTrustConstruction(t *testing.T) {
 		airuntime.ProviderSGLang:   "http://127.0.0.1:30000",
 		airuntime.ProviderVLLM:     "http://127.0.0.1:8000",
 		airuntime.ProviderBeeLlama: "http://127.0.0.1:8080",
-		airuntime.ProviderOllama:   "http://127.0.0.1:11434",
 	}
 	if _, _, err := NewLocalStack(literalEndpoints, DefaultAdapterTimeout, WithTrustedDialCIDRs(nil)); err != nil {
 		t.Fatalf("IP-literal endpoints construct under any trust set: %v", err)

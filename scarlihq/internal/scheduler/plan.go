@@ -107,7 +107,7 @@ func (s *Scheduler) Plan(c *contract.ResourceContract) *Plan {
 		runtime, runtimeScore, runtimeBreakdown := s.scoreRuntimeForCPU(c)
 		if runtime == "" {
 			plan.Rejected = append(plan.Rejected, Rejection{
-				GPU: "none", Reason: "no CPU-compatible runtime found (beellama/ollama not available)",
+				GPU: "none", Reason: "no CPU-compatible runtime found (beellama not available)",
 			})
 			return plan
 		}
@@ -292,7 +292,7 @@ func (s *Scheduler) Plan(c *contract.ResourceContract) *Plan {
 
 // acceleratorCompatible checks if a GPU matches the contract's accelerator type.
 // v19.1.10 P1-1 FIX: "cpu" requests must NOT match any GPU. CPU tasks
-// should only use CPU runtimes (beellama, ollama), never GPUs.
+// should only use CPU runtimes (beellama), never GPUs.
 // The Plan() method handles cpu accelerator by skipping the GPU loop entirely.
 func acceleratorCompatible(want string, gpu inventory.GPU) bool {
 	if want == "" || want == "cpu" {
@@ -342,6 +342,11 @@ func (s *Scheduler) scanRuntimes(gpu inventory.GPU, preferred map[string]bool, d
 	var bestBreakdown ScoreBreakdown
 
 	for _, rt := range s.runtimes {
+		// v21.2 C2a: closed runtime set — a stale snapshot carrying a
+		// removed runtime (ollama/litellm/smg) must never be selected.
+		if !contract.IsSupportedRuntime(rt.ID) {
+			continue
+		}
 		// v19.1.12 P1-B1: CPU-only runtimes (empty GPUIDs) must NOT
 		// be selected for GPU tasks. Was: only skipped if GPUIDs didn't
 		// match AND were non-empty → CPU runtimes leaked into GPU path.
@@ -403,7 +408,7 @@ func (s *Scheduler) scanRuntimes(gpu inventory.GPU, preferred map[string]bool, d
 }
 
 // scoreRuntimeForCPU finds the best CPU-only runtime for a CPU request.
-// v19.1.10 P1-1: CPU requests must only match CPU runtimes (beellama, ollama),
+// v19.1.10 P1-1: CPU requests must only match CPU runtimes (beellama),
 // never GPU runtimes (sglang, vllm). This method is called when accelerator="cpu".
 // Returns (runtimeID, score, breakdown).
 func (s *Scheduler) scoreRuntimeForCPU(c *contract.ResourceContract) (string, int, ScoreBreakdown) {
@@ -434,6 +439,10 @@ func (s *Scheduler) scanCPURuntimes(preferred map[string]bool, detailTemplate st
 
 	// CPU runtimes: those with no GPU assignment (empty GPUIDs)
 	for _, rt := range s.runtimes {
+		// v21.2 C2a: closed runtime set (see scanRuntimes).
+		if !contract.IsSupportedRuntime(rt.ID) {
+			continue
+		}
 		// Skip GPU-assigned runtimes (sglang, vllm have GPUIDs)
 		if len(rt.GPUIDs) > 0 {
 			continue
@@ -548,7 +557,7 @@ func containsString(s []string, v string) bool {
 
 // runtimeEngine maps a runtime ID to its engine name for SupportedRuntimes matching.
 // beellama runtime uses llama.cpp engine, so its model's SupportedRuntimes contains
-// "llamacpp" not "beellama". Other runtimes (sglang, vllm, ollama) have ID == engine.
+// "llamacpp" not "beellama". Other runtimes (sglang, vllm) have ID == engine.
 func runtimeEngine(runtimeID string) string {
 	switch runtimeID {
 	case "beellama":
