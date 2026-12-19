@@ -17,11 +17,30 @@ for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
          airootfs/etc/hostname \
          airootfs/etc/mkinitcpio.conf.d/archiso.conf \
          airootfs/etc/systemd/system/scarlix-first-run.service \
+         airootfs/root/customize_airootfs.sh \
          airootfs/usr/local/bin/scarlix-first-run; do
     [[ -f "$ISO_DIR/$f" ]] || err "missing iso/$f"
 done
-[[ -L "$ISO_DIR/airootfs/etc/systemd/system/multi-user.target.wants/scarlix-first-run.service" ]] \
-    || err "first-run service is not enabled (missing multi-user.target.wants symlink)"
+# The enable symlink and exec bits are created at build time by the
+# mkarchiso customize hook, not stored in git (the upload path cannot
+# represent git modes 120000/100755). Require the hook and both of its
+# operations instead of a checked-in symlink.
+customize="$ISO_DIR/airootfs/root/customize_airootfs.sh"
+if [[ -f "$customize" ]]; then
+    bash -n "$customize" || err "customize_airootfs.sh is not valid bash"
+    grep -q 'set -euo pipefail' "$customize" \
+        || err "customize_airootfs.sh is not fail-closed (set -euo pipefail)"
+    grep -q 'ln -sf ../scarlix-first-run.service' "$customize" \
+        || err "customize_airootfs.sh does not enable scarlix-first-run.service"
+    grep -q 'multi-user.target.wants/scarlix-first-run.service' "$customize" \
+        || err "customize_airootfs.sh enable symlink target missing"
+    grep -q 'chmod 0755 /usr/local/bin/scarlix-first-run' "$customize" \
+        || err "customize_airootfs.sh does not set exec bit on scarlix-first-run"
+fi
+# A checked-in enable entry would be a plain file with the target path
+# as text if uploaded without symlink mode — that must never ship.
+[[ ! -e "$ISO_DIR/airootfs/etc/systemd/system/multi-user.target.wants/scarlix-first-run.service" ]] \
+    || err "checked-in multi-user.target.wants entry present; enable via customize hook only"
 bash -n "$ISO_DIR/profiledef.sh" || err "profiledef.sh is not valid bash"
 bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run" || err "scarlix-first-run is not valid bash"
 ok "structure"
