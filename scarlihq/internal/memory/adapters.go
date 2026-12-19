@@ -8,6 +8,8 @@ package memory
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -98,14 +100,24 @@ func (q *QdrantIndex) do(ctx context.Context, method, path string, body interfac
 	return raw, nil
 }
 
+// qdrantPointID maps a vault record id to the UUID shape Qdrant
+// requires for point ids (deterministic, so upsert/delete/rebuild
+// address the same point); the record id itself rides in payload.
+func qdrantPointID(recordID string) string {
+	sum := sha256.Sum256([]byte("scarlix-memory:" + recordID))
+	h := hex.EncodeToString(sum[:16])
+	return h[0:8] + "-" + h[8:12] + "-5" + h[13:16] + "-a" + h[17:20] + "-" + h[20:32]
+}
+
 func (q *QdrantIndex) Upsert(ctx context.Context, r *Record, vector []float32) error {
 	_, err := q.do(ctx, http.MethodPut,
 		"/collections/"+url.PathEscape(q.Collection)+"/points?wait=true",
 		map[string]interface{}{"points": []map[string]interface{}{{
-			"id":     r.ID,
+			"id":     qdrantPointID(r.ID),
 			"vector": vector,
 			"payload": map[string]interface{}{
-				"profile": r.Profile, "kind": string(r.Kind),
+				"record_id": r.ID,
+				"profile":   r.Profile, "kind": string(r.Kind),
 				"status": string(r.Status), "shared_with": r.SharedWith,
 			},
 		}}})
@@ -115,7 +127,7 @@ func (q *QdrantIndex) Upsert(ctx context.Context, r *Record, vector []float32) e
 func (q *QdrantIndex) Delete(ctx context.Context, id string) error {
 	_, err := q.do(ctx, http.MethodPost,
 		"/collections/"+url.PathEscape(q.Collection)+"/points/delete?wait=true",
-		map[string]interface{}{"points": []string{id}})
+		map[string]interface{}{"points": []string{qdrantPointID(id)}})
 	return err
 }
 
@@ -131,7 +143,8 @@ func (q *QdrantIndex) Search(ctx context.Context, vector []float32, limit int) (
 			ID      string  `json:"id"`
 			Score   float64 `json:"score"`
 			Payload struct {
-				Profile string `json:"profile"`
+				RecordID string `json:"record_id"`
+				Profile  string `json:"profile"`
 			} `json:"payload"`
 		} `json:"result"`
 	}
@@ -140,9 +153,73 @@ func (q *QdrantIndex) Search(ctx context.Context, vector []float32, limit int) (
 	}
 	hits := make([]Hit, 0, len(resp.Result))
 	for _, r := range resp.Result {
-		hits = append(hits, Hit{ID: r.ID, Profile: r.Payload.Profile, Score: r.Score})
+		id := r.Payload.RecordID
+		if id == "" {
+			id = r.ID // pre-slice-B point; vault re-check still applies
+		}
+		hits = append(hits, Hit{ID: id, Profile: r.Payload.Profile, Score: r.Score})
 	}
 	return hits, nil
+}
+
+// EnsureCollection creates the collection (cosine, dim from the
+// embedding model) when absent; an existing collection is left
+// alone. Slice B: the operator no longer creates it by hand, but
+// Qdrant itself is still external and opt-in.
+func (q *QdrantIndex) EnsureCollection(ctx context.Context, dim int) error {
+	if dim <= 0 {
+		return fmt.Errorf("memory: qdrant collection dimension must be positive")
+	}
+	if _, err := q.do(ctx, http.MethodGet, "/collections/"+url.PathEscape(q.Collection), nil); err == nil {
+		return nil // exists
+	}
+	_, err := q.do(ctx, http.MethodPut, "/collections/"+url.PathEscape(q.Collection),
+		map[string]interface{}{"vectors": map[string]interface{}{"size": dim, "distance": "Cosine"}})
+	return err
+}
+
+// ListIDs scrolls every point and returns the vault record ids
+// from payload — the index side of the consistency check.
+func (q *QdrantIndex) ListIDs(ctx context.Context) ([]string, error) {
+	var ids []string
+	var offset interface{}
+	for page := 0; page < 1000; page++ {
+		body := map[string]interface{}{"limit": 256, "with_payload": true, "with_vector": false}
+		if offset != nil {
+			body["offset"] = offset
+		}
+		raw, err := q.do(ctx, http.MethodPost,
+			"/collections/"+url.PathEscape(q.Collection)+"/points/scroll", body)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Result struct {
+				Points []struct {
+					ID      string `json:"id"`
+					Payload struct {
+						RecordID string `json:"record_id"`
+					} `json:"payload"`
+				} `json:"points"`
+				NextPageOffset interface{} `json:"next_page_offset"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			return nil, fmt.Errorf("memory: qdrant scroll response: %w", err)
+		}
+		for _, p := range resp.Result.Points {
+			id := p.Payload.RecordID
+			if id == "" {
+				id = p.ID
+			}
+			ids = append(ids, id)
+		}
+		if resp.Result.NextPageOffset == nil || len(resp.Result.Points) == 0 {
+			return ids, nil
+		}
+		offset = resp.Result.NextPageOffset
+	}
+	return nil, fmt.Errorf("memory: qdrant scroll exceeded 1000 pages (refusing unbounded listing)")
 }
 
 // --- gateway embedder ------------------------------------------------------

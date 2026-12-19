@@ -28,6 +28,13 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/memory/recall", h.recall)
 	mux.HandleFunc("/api/memory/approve", h.approve)
 	mux.HandleFunc("/api/memory/forget", h.forget)
+	// Slice B pipeline + index operations, same opt-in surface.
+	mux.HandleFunc("/api/memory/capture", h.capture)
+	mux.HandleFunc("/api/memory/consolidate", h.consolidate)
+	mux.HandleFunc("/api/memory/consolidate/retire", h.retire)
+	mux.HandleFunc("/api/memory/index/rebuild", h.indexRebuild)
+	mux.HandleFunc("/api/memory/index/verify", h.indexVerify)
+	mux.HandleFunc("/api/memory/export", h.export)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
@@ -220,4 +227,163 @@ func (h *Handler) forget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"forgotten": true})
+}
+
+// decodeID reads the {"id": ...} body shared by approve/forget/retire.
+func decodeID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil || in.ID == "" {
+		writeErr(w, http.StatusBadRequest, "id is required")
+		return "", false
+	}
+	return in.ID, true
+}
+
+func (h *Handler) capture(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST")
+		return
+	}
+	var in struct {
+		Profile   string        `json:"profile"`
+		SessionID string        `json:"session_id"`
+		Source    string        `json:"source"`
+		Items     []CaptureItem `json:"items"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	owner, ok := scope(p, in.Profile)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "a profile token captures only into its own memory scope")
+		return
+	}
+	res, err := h.Svc.Capture(r.Context(), CaptureInput{
+		Profile: owner, Author: p.Name, SessionID: in.SessionID,
+		Source: in.Source, Items: in.Items,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (h *Handler) consolidate(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST")
+		return
+	}
+	var in struct {
+		Profile string   `json:"profile"`
+		IDs     []string `json:"ids"`
+		Title   string   `json:"title"`
+		Content string   `json:"content"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	owner, ok := scope(p, in.Profile)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "a profile token consolidates only its own memory scope")
+		return
+	}
+	rec, err := h.Svc.ProposeConsolidation(r.Context(), p.Name, p.IsAdmin, owner, in.IDs, in.Title, in.Content)
+	if err != nil && rec == nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	resp := map[string]interface{}{"record": rec, "status": "pending approval — originals untouched"}
+	if err != nil {
+		resp["warning"] = err.Error()
+	}
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (h *Handler) retire(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST")
+		return
+	}
+	id, ok := decodeID(w, r)
+	if !ok {
+		return
+	}
+	retired, err := h.Svc.RetireSuperseded(r.Context(), p.Name, p.IsAdmin, id)
+	if err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"retired": retired})
+}
+
+func (h *Handler) indexRebuild(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST")
+		return
+	}
+	rep, err := h.Svc.RebuildIndex(r.Context(), p.Name, p.IsAdmin)
+	if err != nil && rep == nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	resp := map[string]interface{}{"report": rep}
+	if err != nil {
+		resp["warning"] = err.Error()
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) indexVerify(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET")
+		return
+	}
+	rep, err := h.Svc.VerifyIndex(r.Context(), p.Name, p.IsAdmin)
+	if err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"report": rep})
+}
+
+func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET")
+		return
+	}
+	bundle, err := h.Svc.Export(p.Name, p.IsAdmin)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, bundle)
 }

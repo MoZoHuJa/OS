@@ -5893,6 +5893,43 @@ check_49_memory_v21_3() {
     pass "v21.3 Memory core: opt-in vault + approval gate + isolation, qdrant/qmd external behind interfaces"
 }
 
+
+# check_50 — v21.3 slice B Memory pipeline: capture/consolidation/
+# index operations/export behind the same opt-in surface, hybrid
+# recall, consolidation only through approval, Qdrant still NOT in
+# the default stack.
+check_50_memory_pipeline_v21_3() {
+    echo "--- [50] v21.3 Memory pipeline (capture, consolidation, index ops, hybrid recall)"
+    local f
+    for f in scarlihq/internal/memory/pipeline.go \
+             scarlihq/internal/memory/pipeline_test.go; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "memory pipeline file missing: $f (v21.3 slice B)"
+            return
+        fi
+    done
+    local route
+    for route in /api/memory/capture /api/memory/consolidate /api/memory/index/rebuild /api/memory/index/verify /api/memory/export; do
+        if ! grep -q "$route" "$REPO_DIR/scarlihq/internal/memory/handler.go"; then
+            fail "memory pipeline route missing: $route (v21.3 slice B)"
+            return
+        fi
+    done
+    if ! grep -q 'originals are retired only after approval' "$REPO_DIR/scarlihq/internal/memory/pipeline.go"; then
+        fail "consolidation approval guard missing (v21.3 slice B)"
+        return
+    fi
+    if ! grep -q 'EnsureCollection' "$REPO_DIR/scarlihq/internal/memory/adapters.go"; then
+        fail "qdrant collection operations missing (v21.3 slice B)"
+        return
+    fi
+    if grep -qiE 'image:.*qdrant' "$REPO_DIR/scarlihq/docker-compose.yml"; then
+        fail "qdrant in the default compose stack — external opt-in only (v21.3 slice B)"
+        return
+    fi
+    pass "v21.3 Memory pipeline: capture dedup + inbox, consolidation via approval, index rebuild/verify, hybrid recall, export; qdrant external"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -5947,6 +5984,7 @@ SMOKE_CHECKS=(
     check_47_manifests_v21_2
     check_48_removal_v21_2
     check_49_memory_v21_3
+    check_50_memory_pipeline_v21_3
 )
 
 run_check() {

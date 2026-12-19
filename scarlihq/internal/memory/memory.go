@@ -94,7 +94,8 @@ type Record struct {
 	Source      string      `json:"source"` // provenance: where this came from
 	Author      string      `json:"author"` // principal that wrote it
 	SharedWith  []string    `json:"shared_with,omitempty"`
-	Scrubbed    bool        `json:"scrubbed,omitempty"` // secrets were redacted on write
+	Supersedes  []string    `json:"supersedes,omitempty"` // consolidation proposal: source record ids
+	Scrubbed    bool        `json:"scrubbed,omitempty"`   // secrets were redacted on write
 	CreatedAt   time.Time   `json:"created_at"`
 	ApprovedBy  string      `json:"approved_by,omitempty"`
 	ApprovedAt  time.Time   `json:"approved_at,omitempty"`
@@ -533,56 +534,92 @@ func (s *Service) ListVisible(profile string, isAdmin bool) ([]*Record, error) {
 	return out, nil
 }
 
-// RecallHit is one recall answer with its citation.
+// RecallHit is one recall answer with its citation. Sources
+// names which backends produced it (vector, lexical, or both in
+// hybrid mode); Score is the fused reciprocal-rank score then.
 type RecallHit struct {
-	Record *Record `json:"record"`
-	Score  float64 `json:"score"`
+	Record  *Record  `json:"record"`
+	Score   float64  `json:"score"`
+	Sources []string `json:"sources,omitempty"`
 }
 
-// Recall searches approved records visible to the profile. Vector
-// search needs Index+Embedder; lexical needs the qmd sidecar. With
-// neither configured it refuses by name. Every index hit is
-// re-checked against the vault record (status + visibility) —
+// Recall searches approved records visible to the profile. With
+// both a vector index and the qmd lexical sidecar configured the
+// two rankings are fused (reciprocal rank fusion, k=60) — exact
+// terms and semantic neighbours both surface, and a record found
+// by both outranks one found by either alone. With one backend it
+// is used as-is; with neither, recall refuses by name. Every hit
+// is re-checked against the vault record (status + visibility) —
 // payload filters are a hint, this check is the boundary.
 func (s *Service) Recall(ctx context.Context, profile string, isAdmin bool, query string, limit int) ([]RecallHit, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 10
 	}
-	var hits []Hit
-	switch {
-	case s.Index != nil && s.Embedder != nil:
+	type ranked struct {
+		hit     Hit
+		score   float64
+		sources map[string]bool
+	}
+	fused := map[string]*ranked{}
+	var order []string
+	add := func(hits []Hit, source string) {
+		for i, h := range hits {
+			r, ok := fused[h.ID]
+			if !ok {
+				r = &ranked{hit: h, sources: map[string]bool{}}
+				fused[h.ID] = r
+				order = append(order, h.ID)
+			}
+			r.score += 1.0 / float64(60+i+1)
+			r.sources[source] = true
+		}
+	}
+	backends := 0
+	if s.Index != nil && s.Embedder != nil {
 		vec, err := s.Embedder.Embed(ctx, profile, query)
 		if err != nil {
 			return nil, fmt.Errorf("memory: embedding the recall query failed: %w", err)
 		}
-		hits, err = s.Index.Search(ctx, vec, limit*4)
+		hits, err := s.Index.Search(ctx, vec, limit*4)
 		if err != nil {
 			return nil, fmt.Errorf("memory: index search failed: %w", err)
 		}
-	case s.Lexical != nil:
-		var err error
-		hits, err = s.Lexical.Search(ctx, profile, query, limit*4)
+		add(hits, "vector")
+		backends++
+	}
+	if s.Lexical != nil {
+		hits, err := s.Lexical.Search(ctx, profile, query, limit*4)
 		if err != nil {
 			return nil, fmt.Errorf("memory: lexical (qmd) search failed: %w", err)
 		}
-	default:
+		add(hits, "lexical")
+		backends++
+	}
+	if backends == 0 {
 		s.audit(profile, "recall", "", profile, "unavailable")
 		return nil, errors.New("memory: recall is unavailable — no vector index/embedder and no qmd sidecar configured (vault writes still work)")
 	}
+	sort.SliceStable(order, func(i, j int) bool { return fused[order[i]].score > fused[order[j]].score })
 	var out []RecallHit
-	for _, h := range hits {
-		r, err := s.find(h.ID)
+	for _, id := range order {
+		r, err := s.find(id)
 		if err != nil {
 			continue // stale index point; the vault is the truth
 		}
 		if r.Status != StatusApproved || !r.visibleTo(profile, isAdmin) {
 			continue
 		}
-		out = append(out, RecallHit{Record: r, Score: h.Score})
+		var sources []string
+		for _, name := range []string{"vector", "lexical"} {
+			if fused[id].sources[name] {
+				sources = append(sources, name)
+			}
+		}
+		out = append(out, RecallHit{Record: r, Score: fused[id].score, Sources: sources})
 		if len(out) >= limit {
 			break
 		}
 	}
-	s.audit(profile, "recall", "", profile, fmt.Sprintf("hits=%d", len(out)))
+	s.audit(profile, "recall", "", profile, fmt.Sprintf("hits=%d backends=%d", len(out), backends))
 	return out, nil
 }

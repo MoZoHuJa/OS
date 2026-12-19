@@ -869,7 +869,7 @@ func main() {
 		log.Printf("OpenAI gateway disabled; set SCARLIHQ_GATEWAY_ENABLED=true + SCARLIHQ_GATEWAY_CONFIG=<path> to enable (/v1/* — v21.2 own gateway, replaces the removed LiteLLM)")
 	}
 
-	// v21.3 slice A (roadmap §3.3, decisions 1C/10B): the Memory core —
+	// v21.3 slices A+B (roadmap §3.3, decisions 1C/10B): Memory core + pipeline —
 	// opt-in like every surface. Disabled (default), /api/memory/*
 	// does not exist. Enabled requires the vault path (the markdown
 	// source of truth); Qdrant/qmd/gateway-embedding are separately
@@ -920,7 +920,7 @@ func main() {
 		}
 		memHandler := &memory.Handler{Svc: svc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
 		memHandler.RegisterRoutes(mux)
-		log.Printf("Memory core enabled (/api/memory/records|recall|approve|forget — vault %s, index=%v embedder=%v qmd=%v; sensitive records pending approval, per-profile isolation, audit without content)", vaultDir, svc.Index != nil, svc.Embedder != nil, svc.Lexical != nil)
+		log.Printf("Memory enabled (/api/memory/records|recall|approve|forget|capture|consolidate|index|export — vault %s, index=%v embedder=%v qmd=%v; sensitive records pending approval, per-profile isolation, audit without content)", vaultDir, svc.Index != nil, svc.Embedder != nil, svc.Lexical != nil)
 	} else {
 		log.Printf("Memory core disabled; set SCARLIHQ_MEMORY_ENABLED=true + SCARLIHQ_MEMORY_VAULT=<path> to enable (/api/memory/* — v21.3 slice A)")
 	}
