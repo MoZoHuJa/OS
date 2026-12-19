@@ -49,11 +49,14 @@ registry is the audited surface, not the whole filesystem.
 ## 4. The AI Local Model agent (advisory triage)
 
 With `--ai-summary` (the systemd unit passes it), after the audit the report
-is POSTed to the **local Ollama tier**:
+is POSTed to the **own ScarliHQ gateway** (v21.2; the gateway is opt-in and
+keyed per profile — the key comes from the optional
+`/etc/scarlix/stale-audit.env`, provisioning is an operator act):
 
 ```
-SCARLIX_STALE_AUDIT_OLLAMA_URL=http://127.0.0.1:11435   # the repo's Tier-4 host port
-SCARLIX_STALE_AUDIT_OLLAMA_MODEL=qwen2.5:3b              # the canonical starter model
+SCARLIX_STALE_AUDIT_GATEWAY_URL=http://127.0.0.1:8090   # loopback only
+SCARLIX_STALE_AUDIT_GATEWAY_MODEL=scarlix-default        # gateway alias
+SCARLIX_STALE_AUDIT_GATEWAY_KEY=<per-profile key>        # no default
 ```
 
 The model is asked to triage: which findings block release integrity, which

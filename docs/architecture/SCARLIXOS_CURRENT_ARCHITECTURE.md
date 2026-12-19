@@ -1,7 +1,13 @@
-# ScarLiX OS — Canonical Current Architecture (v20.0.0)
+# ScarLiX OS — Canonical Current Architecture (v20.0.0, amended v21.2)
 
 > **Status:** CANONICAL — this is the one source of truth for the v20.0.0
-> architecture. Older architecture documents in this repository carry a
+> architecture, with the v21.2 inference amendment: Ollama, LiteLLM and
+> SMG were removed from the default stack; inference is 2+1 tiers
+> (T1 SGLang / vLLM profile, T2 BeeLlama, T3 InferSSD experimental and
+> refused in production routing) behind the own opt-in ScarliHQ gateway
+> `/v1` on :8090 (per-profile keys, alias `scarlix-default`, failover
+> T1 → T2 before the first byte, verified model manifests only).
+> Migration: `docs/MIGRATION-v21.2-gateway.md`. Older architecture documents in this repository carry a
 > `Historical snapshot` banner and describe the version named in their
 > header, not the current system.
 > **Code truth:** verified against the v20.0.0 working tree (the repository
@@ -31,8 +37,8 @@
 
 | Layer | Components | Purpose |
 |---|---|---|
-| 1 — Inference + Base OS | EndeavourOS + Docker + NVIDIA driver + 4 inference engines (SGLang GPU0 primary, vLLM GPU1 experimental, BeeLlama CPU, Ollama CPU fallback) | Compute substrate |
-| 2 — Workspace + Infrastructure | LiteLLM `:4001`, SMG `:4000`, Headscale VPN, Caddy, CrowdSec | Services that route/observe/persist |
+| 1 — Inference + Base OS | EndeavourOS + Docker + NVIDIA driver + 2+1 inference tiers (T1 SGLang GPU0 primary / vLLM GPU1 profile experimental, T2 BeeLlama CPU, T3 InferSSD experimental, refused in production) | Compute substrate |
+| 2 — Workspace + Infrastructure | ScarliHQ gateway `/v1` `:8090` (opt-in, in ScarliHQ), Headscale VPN, Caddy, CrowdSec | Services that route/observe/persist |
 | 3 — Agents | Hermes (CEO gateway), Pi-Bolt (coding agent) | Long-running agents |
 | 4 — ScarliHQ | Go binary `:8090` (REST + WS + MCP), go:embed 2D dashboard, Profile Manager + identity-bound family profiles, Agent Kernel, Universal AI Runtime (airt), Compute Fabric control packages | Host-Bridge control plane |
 | 5 — Family (Profiles) | Zmor (admin, unlimited), Hugo (100k), XOX (10k, kids-safe), Mon (50k) — per-profile Bearer tokens (v19.6.7) | Per-user policy layer |
@@ -66,8 +72,8 @@ scarlihq/internal/
   agentfabric/   # BF-1..BF-4: bar commands, workspaces, executions,
                  #   approvals, CF-3 proposals (LLM proposes; operator
                  #   accepts is the only door to a command)
-  airuntime/     # Universal AI Runtime domain: CLOSED 4-provider set
-                 #   (sglang, vllm, beellama, ollama), model registry,
+  airuntime/     # Universal AI Runtime domain: CLOSED 3-provider set
+                 #   (sglang, vllm, beellama), model registry,
                  #   health semantics, routing
   airt/          # AI transport: local-only HTTP client (no redirects,
                  #   no ambient proxy, dial-guarded + address-pinned),
@@ -174,7 +180,7 @@ Rules (enforced by code, see
 ## 6. Universal AI Runtime (transport + failover)
 
 - **Closed provider set:** sglang (GPU0 primary), vllm (GPU1
-  experimental), beellama (CPU), ollama (CPU fallback). Adding a backend
+  experimental profile), beellama (CPU). Adding a backend
   is a deliberate multi-surface change (registry/router/prober/API/tests),
   never "just a constant".
 - **Transport** (`internal/airt`): the ONLY http.Client constructor is
@@ -189,6 +195,14 @@ Rules (enforced by code, see
 - **Budgets:** `/api/ai/chat` reserves-before-forward against the
   profile's enforced monthly ledger (v19.6.7); failures are released
   whole.
+- **Gateway (v21.2):** the own OpenAI-compatible surface
+  `POST /v1/chat/completions|completions|embeddings`, `GET /v1/models`
+  inside ScarliHQ (:8090), opt-in (`SCARLIHQ_GATEWAY_ENABLED` +
+  `scarlix.gateway/v1` config; disabled, `/v1/*` does not exist),
+  per-profile keys, budget reserve-before-forward + settle, audit
+  without prompt content, failover T1 → T2 only before the first byte,
+  T3 InferSSD refused in production, only verified-manifest models
+  served. No cloud fallback.
 - **Proposals:** `/api/ai/propose` captures a well-formed
   `scarlix-proposal` block as a PENDING proposal — the operator's accept
   is the only door into the agent fabric (CF-3).

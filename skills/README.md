@@ -11,7 +11,7 @@ A self-contained skill specification that enables an AI coding agent to reconstr
 - **Architecture & repository structure** — 5-layer topology, directory layout, Go packages
 - **EndeavourOS/Arch installer** — 5 phases, checkpoints, system prerequisites
 - **ScarliHQ control plane** — Go service, REST/WebSocket/MCP APIs, secure Host-Bridge
-- **Inference stack** — SGLang, vLLM, BeeLlama, Ollama, LiteLLM, SMG (versions, ports, fallback)
+- **Inference stack** — SGLang, vLLM, BeeLlama, Ollama, LiteLLM, SMG (versions, ports, fallback) — the historical v19.2.1 stack the replica reproduces; Ollama/LiteLLM/SMG were removed from the current default stack in v21.2 (see `docs/MIGRATION-v21.2-gateway.md`)
 - **Resource Contract v1** — schema, validation, scheduler dry-run limitation
 - **Security requirements** — command injection tests, secret handling, privilege boundaries
 - **Reconstruction procedure** — test matrix, acceptance criteria, mandatory `REPLICATION_REPORT.md`
