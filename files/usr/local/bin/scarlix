@@ -53,8 +53,8 @@ ${BOLD}SUBCOMMANDS${NC} (all read-only)
   ${CYAN}gpu${NC} list          List NVIDIA GPUs (index, name, VRAM total, compute cap).
   ${CYAN}gpu${NC} status        Detailed per-GPU state (VRAM total/used/free, util,
                   temp, power, driver, CUDA version, compute cap).
-  ${CYAN}runtime${NC} list      List inference runtimes (sglang, vllm, beellama,
-                  ollama, litellm) with status, port, image.
+  ${CYAN}runtime${NC} list      List inference runtimes (sglang, vllm, beellama)
+                  with status, port, image.
   ${CYAN}model${NC} list        List configured models (models.yaml) vs files
                   present in /models/.
 
@@ -111,13 +111,15 @@ EOF
 ${BOLD}scarlix runtime${NC} — inference runtime discovery
 
 ${BOLD}ACTIONS${NC}
-  list    One row per runtime (sglang, vllm, beellama, ollama, litellm):
+  list    One row per runtime (sglang, vllm, beellama):
           name, status (running/down), host port, image.
+          The OpenAI gateway is an opt-in ScarliHQ surface (/v1 on
+          :8090), not a runtime container, so it is not listed here.
 
 ${BOLD}DATA SOURCES${NC}
   docker ps --filter name=<container> --format '{{.Status}}'
   Image + port mappings: hard-coded from the v19.0.7 compose files
-  (ai/{sglang,vllm,llamacpp,ollama,litellm}/docker-compose.yml).
+  (ai/{sglang,vllm,llamacpp}/docker-compose.yml).
 
 ${BOLD}EXAMPLES${NC}
   scarlix runtime list
@@ -129,7 +131,7 @@ EOF
 ${BOLD}scarlix model${NC} — model configuration discovery
 
 ${BOLD}ACTIONS${NC}
-  list    Configured models from models.yaml (sglang/vllm/beellama/ollama)
+  list    Configured models from models.yaml (sglang/vllm/beellama)
           vs files actually present in /models/.
 
 ${BOLD}DATA SOURCES${NC}
@@ -444,8 +446,10 @@ cmd_gpu_status() {
 # ============================================================================
 # Static table of inference runtimes shipped in v19.0.7. Fields (tab-separated):
 #   name \t host_port \t image \t container_name
-# Sourced from ai/{sglang,vllm,llamacpp,ollama,litellm}/docker-compose.yml.
-readonly RUNTIMES_TABLE=$'sglang|30000|lmsysorg/sglang:v0.4.9.post6-cu128-b200|sglang\nvllm|8089|vllm/vllm-openai:v0.8.5|vllm\nbeellama|11438|ghcr.io/ggml-org/llama.cpp@sha256:6d607629e3dd5e85f45c43d1494648126cb3f93f2122c9cd53f43242c94cde14|beellama\nollama|11435|ollama/ollama:0.5.4|ollama-agent\nlitellm|4001|ghcr.io/berriai/litellm:main-v1.21.7|litellm'
+# Sourced from ai/{sglang,vllm,llamacpp}/docker-compose.yml.
+# v21.2: T1 sglang + vllm profile, T2 beellama (CPU, last fallback). The
+# OpenAI gateway lives in ScarliHQ (opt-in /v1 on :8090) — no row here.
+readonly RUNTIMES_TABLE=$'sglang|30000|lmsysorg/sglang:v0.4.9.post6-cu128-b200|sglang\nvllm|8089|vllm/vllm-openai:v0.8.5|vllm\nbeellama|11438|ghcr.io/ggml-org/llama.cpp@sha256:6d607629e3dd5e85f45c43d1494648126cb3f93f2122c9cd53f43242c94cde14|beellama'
 
 _runtime_status() {
   # Echoes "running" / "down" / "unknown" for the given container name.
@@ -548,12 +552,11 @@ cmd_model_list() {
   if [ -n "$models_file" ]; then
     if command -v yq >/dev/null 2>&1; then
       local k engine mp hf val
-      for k in sglang vllm beellama ollama; do
+      for k in sglang vllm beellama; do
         case "$k" in
           sglang)   engine="sglang" ;;
           vllm)     engine="vllm" ;;
           beellama) engine="llamacpp" ;;
-          ollama)   engine="ollama" ;;
         esac
         val=$(yq -r ".${k}" "$models_file" 2>/dev/null) || val="null"
         [ "$val" = "null" ] && continue
@@ -571,8 +574,8 @@ try:
         data = yaml.safe_load(f) or {}
 except Exception:
     data = {}
-eng = {"sglang":"sglang","vllm":"vllm","beellama":"llamacpp","ollama":"ollama"}
-for k in ("sglang","vllm","beellama","ollama"):
+eng = {"sglang":"sglang","vllm":"vllm","beellama":"llamacpp"}
+for k in ("sglang","vllm","beellama"):
     if k in data and data[k]:
         d = data[k]
         # pipe-separated: empty fields preserved (tab would collapse)
