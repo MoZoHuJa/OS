@@ -56,8 +56,8 @@
 
 
 > **Working AI Path**: model-aware, fail-hard, healthcheck + fallback.
-> **Inference** (v21.2, 2+1 tiers): T1 SGLang (GPU0, --disable-flashinfer), vLLM is the alternative T1 profile (GPU1, TP=1, experimental only); T2 BeeLlama (llama.cpp, CPU); T3 InferSSD (**experimental only** — registered, but production routing refuses it).
-> **ScarliHQ gateway** (v21.2): ScarLiXoS's own OpenAI-compatible API on `http://127.0.0.1:8090/v1` (inside ScarliHQ — opt-in via `SCARLIHQ_GATEWAY_ENABLED=true` + `SCARLIHQ_GATEWAY_CONFIG`; disabled, `/v1/*` does not exist). Enforced monthly budget ledger, model alias `scarlix-default` preserved, fallback T1 → T2 only before the first response byte. Ollama/LiteLLM/SMG are no longer in the default stack in v21.2 — see the migration guide: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md).
+> **Inference (v21.2, 2+1 tiers)**: T1 SGLang (GPU0, --disable-flashinfer; vLLM is the alternative T1 profile, GPU1 TP=1, `.experimental` only) + T2 BeeLlama (llama.cpp, CPU) + T3 InferSSD (**experimental only** — registered, but production routing refuses it).
+> **ScarliHQ gateway** (v21.2): ScarLiXoS's own OpenAI-compatible API at `http://127.0.0.1:8090/v1` inside ScarliHQ — opt-in (`SCARLIHQ_GATEWAY_ENABLED=true` + a `scarlix.gateway/v1` config), per-profile API keys (no shared master key), enforced monthly budget ledger, model alias `scarlix-default` preserved, failover T1 → T2 only before the first response byte. Ollama, LiteLLM and SMG were removed from the default stack in v21.2 — see the migration guide: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md).
 
 **Version:** v20.0.1 (Unified Production Control Plane — Compute Fabric Phase 6 (roadmap §10): authenticated node enrollment/identity/rotation/quarantine, the observational fabric registry + reconciliation engine, the network-aware deterministic multi-node planner, the narrow typed node-agent boundary, and the control-plane admin/agent HTTP surfaces; node-tagged admission (the authenticated multi-node execution path closing the v19.9.0 residual), the PRODUCTION FabricLedgerViewProvider wiring (real reconciliation decisions), GET /api/compute/resources (the observed/estimated/reserved/allocatable/unknown/stale label contract — roadmap §10.2's DoD row as a machine-readable surface) + GET /api/controlplane (the §10.1 capability census with honest states), and the operator runbook with the single-node/multi-node/KPK-06 acceptance matrices (docs/OPERATOR_RUNBOOK_v20.0.0.md — §10.3); the single authoritative reservation ledger stands — the node tag is its routing key, never a second store (§9.5 by construction); Tailscale is transport, NEVER authorization (§9.2)) | **Branding:** Obsidian Lattice | **Base:** EndeavourOS (Arch) | **License:** MIT
 
@@ -3427,12 +3427,12 @@ sudo grub-set-default 1 && sudo reboot   # boot LTS kernel
 
 ---
 
+## 📁 File Layout (v17.9.8)
+
 > **Historical snapshot (v17.9.8)** — the tree below documents that release,
 > not the current layout. In particular `ai/ollama/` (and the later
-> `ai/litellm/` / `ai/smg/`) no longer exist: they were removed from the
+> `ai/litellm/` + `ai/smg/`) no longer exist: they were removed from the
 > default stack in v21.2 (see [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md)).
->
-## 📁 File Layout (v17.9.8)
 
 ```
 OS/
@@ -3488,40 +3488,40 @@ OS/
 ## 🏗️ Inference Path (v21.2 — 2+1 tiers + own gateway)
 
 ```
-GPU 0: RTX 5060 Ti 16GB (Blackwell sm_120)
-└── Tier-1: SGLang v0.4.4-cu128 (--disable-flashinfer, mem-fraction 0.85)
-
-GPU 1: RTX 4060 Ti 16GB (Ada sm_89)
-└── Tier-2: vLLM v0.8.0 (TP=1, mixed-arch safe)
-
-CPU:
-└── Tier-4: llama.cpp (official image, q4_0 KV cache, 32k context)
-
 Clients (Hermes, pi-bolt, OpenAI-compatible tools)
-    └── ScarliHQ gateway http://127.0.0.1:8090/v1 (opt-in, per-profile keys)
+└── ScarliHQ gateway  http://127.0.0.1:8090/v1   (opt-in, per-profile keys)
     ├── T1: SGLang (GPU 0, --disable-flashinfer)
-    ├── T1 alternative: vLLM profile (GPU 1, TP=1, experimental only)
+    │       └─ alternative T1 profile: vLLM (GPU 1, TP=1, .experimental only)
     ├── T2: BeeLlama (llama.cpp, CPU, GGUF) — offline fallback
     └── T3: InferSSD — EXPERIMENTAL only; production routing refuses it
 ```
 
 There is no Ollama/LiteLLM/SMG in the default stack any more (removed in
-v21.2; the :4000 / :4001 / :11435 endpoints are gone — migration
-guide: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md)). The PRODUCTION
-inference path is ScarliHQ's own gateway at `http://127.0.0.1:8090/v1`
-(`SCARLIHQ_GATEWAY_ENABLED=true` and a valid `scarlix.gateway/v1` config
-in `SCARLIHQ_GATEWAY_CONFIG`); disabled, the `/v1/*` surface does not exist.
-`scarlix-default` is preserved; authentication is per-profile
+v21.2; the old `:4000` / `:4001` / `:11435` endpoints are gone — migration
+guide: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md)).
+The gateway is **opt-in**: it exists only with
+`SCARLIHQ_GATEWAY_ENABLED=true` and a valid `scarlix.gateway/v1` config
+(`SCARLIHQ_GATEWAY_CONFIG`); disabled, the `/v1/*` surface does not exist.
+Model alias `scarlix-default` is preserved; authentication is per-profile
 (no shared master key) and the ScarliHQ budget ledger is the source of
 truth for monthly token budgets.
 
 ### 🔄 Fallback Chain
-1. `scarlix-mode ai` → T1 SGLang (vLLM profile if `--experimental`)
+1. `scarlix-mode ai` → T1 SGLang (+ vLLM profile if `.experimental`)
 2. Gateway request on `scarlix-default` → T1; on transport error / backend
    5xx **before the first response byte** → T2 BeeLlama (CPU). A stream
-   already started is never silently restarted on another tier.
+   that already started is never silently restarted on another tier.
 3. T3 InferSSD is never a production fallback (experimental, refused).
 4. Re-run `scarlix-mode ai` → healthchecks + restarts unhealthy tiers.
+
+### Inference / gateway ports (host, loopback only)
+
+| Port | Service |
+|------|---------|
+| 8090 | ScarliHQ (dashboard + REST/MCP + opt-in OpenAI gateway `/v1`) |
+| 30000 | T1 SGLang (GPU 0) |
+| 8089 | T1 profile vLLM (GPU 1, `.experimental` only) |
+| 11438 | T2 BeeLlama / llama.cpp (CPU) |
 
 ### ScarliHQ Dashboard (:8090)
 Host-bridge architecture: dashboard reads JSON status, writes desired-mode. No privileged host access.
@@ -3573,15 +3573,13 @@ These are platform-level risks, not SCARLIX bugs. EndeavourOS/Arch is a rolling 
 | `nvidia-container-toolkit` via AUR | GPU Docker runtime may break | Install from Docker official repo (`install.sh` Phase 3 already does this) |
 | `nvidia-open` on Turing (RTX 20xx) | Power management gaps, flicker | Use `nvidia` (proprietary) if flicker occurs; `nvidia-open` is for Ampere+ |
 | SGLang AUR packaging gaps | Tier-1 may need manual fixes | We use Docker image (not AUR) — avoids this |
-| Ollama CUDA regressions after update | Tier-3 breaks | `model-manager.sh` tests health after pull; pinned to 0.5.4 |
 | `snap-pac` backup hook fragility | Docker volumes may not snapshot | `scarlix-docker-backup.sh` runs BEFORE pacman; restic used as fallback |
 | `nvidia-open-lts` + `nvidia-dkms` conflict | LTS fallback fails | `install.sh` uses atomic single `pacman -S` call to avoid this |
 | `model-manager.timer` auto-update | May pull incompatible models | Timer tests health post-pull; rollback via Snapper if needed |
 
 ## 🗺️ Roadmap
 
-- **v18.9**: LiteLLM E2E inference CI test, Go unit tests (ReserveWSTicket, Mode.Set O_EXCL), CI artifact sharing between jobs (faster), scarlix-doctor LiteLLM + model identity checks.
-- **v21.2**: own ScarliHQ gateway (`/v1`, opt-in) as the only OpenAI-compatible entry point; 2+1 inference tiers (T1 SGLang/vLLM, T2 BeeLlama, T3 InferSSD experimental); Ollama/LiteLLM/SMG removed from the default stack — migration: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md).
+- **v21.2**: own ScarliHQ gateway (`/v1`, opt-in) as the only OpenAI-compatible entry point; 2+1 inference tiers (T1 SGLang/vLLM profile, T2 BeeLlama, T3 InferSSD experimental); Ollama/LiteLLM/SMG removed from the default stack — migration: [docs/MIGRATION-v21.2-gateway.md](docs/MIGRATION-v21.2-gateway.md).
 - **Later**: per-user auth (OIDC/LDAP), real GPU telemetry via DCGM, mode-switch history, Incus dev workspaces.
 
 ## 🆕 What's New in v19.1.16 (vs v19.1.15)
