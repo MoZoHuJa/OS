@@ -2225,15 +2225,15 @@ check_28_ai_runtime_foundation() {
     local declared declared_csv
     declared=$(grep -oE 'Provider[A-Za-z]+ +Provider = "[^"]+"' "$providers" | grep -oE '"[^"]+"' | tr -d '"' | sort -u || true)
     declared_csv=$(printf '%s\n' "$declared" | paste -sd, -)
-    if [[ "$declared_csv" != "beellama,ollama,sglang,vllm" ]]; then
-        fail "provider enumeration must be exactly the closed local stack (sglang/vllm/beellama/ollama), got: ${declared_csv:-none} — the runtime is not a cloud-LLM gateway"
+    if [[ "$declared_csv" != "beellama,sglang,vllm" ]]; then
+        fail "provider enumeration must be exactly the closed local stack (sglang/vllm/beellama — ollama removed in v21.2 C2a), got: ${declared_csv:-none} — the runtime is not a cloud-LLM gateway"
         return
     fi
-    # The v19.0.6 release-locked 4-tier failover order, encoded once.
+    # The release-locked 3-tier failover order, encoded once (v21.2).
     local order
-    order=$(awk '/var DefaultFailoverOrder/,/^}/' "$providers" | grep -oE 'ProviderSGLang|ProviderVLLM|ProviderBeeLlama|ProviderOllama' | paste -sd' ' - || true)
-    if [[ "$order" != "ProviderSGLang ProviderVLLM ProviderBeeLlama ProviderOllama" ]]; then
-        fail "DefaultFailoverOrder must stay the v19.0.6-locked 4-tier order (SGLang → vLLM → BeeLlama → Ollama) — not a runtime option, not a request parameter"
+    order=$(awk '/var DefaultFailoverOrder/,/^}/' "$providers" | grep -oE 'ProviderSGLang|ProviderVLLM|ProviderBeeLlama' | paste -sd' ' - || true)
+    if [[ "$order" != "ProviderSGLang ProviderVLLM ProviderBeeLlama" ]]; then
+        fail "DefaultFailoverOrder must stay the locked 3-tier order (SGLang → vLLM → BeeLlama) — not a runtime option, not a request parameter"
         return
     fi
 
@@ -2489,7 +2489,7 @@ check_29_ai_runtime_adapters() {
     # --- The API-map endpoints, release-locked: the four documented
     # addresses of the real local stack.
     local port
-    for port in '127.0.0.1:30000' '127.0.0.1:8089' '127.0.0.1:11438' '127.0.0.1:11435'; do
+    for port in '127.0.0.1:30000' '127.0.0.1:8089' '127.0.0.1:11438'; do
         if ! grep -q "http://$port" "$endpoints"; then
             fail "DefaultEndpoints must carry the API-map address $port (the documented local stack, release-locked like DefaultFailoverOrder)"
             return
@@ -2505,7 +2505,7 @@ check_29_ai_runtime_adapters() {
         fail "the endpoint validation must NAME the plain-HTTP rule (the local stack carries no TLS)"
         return
     fi
-    # The env override surface: the four documented variables.
+    # The env override surface: the three documented variables.
     if ! grep -q 'SCARLIHQ_AIRUNTIME_SGLANG_URL' "$endpoints" || ! grep -q 'SCARLIHQ_AIRUNTIME_BEELLAMA_URL' "$endpoints"; then
         fail "EndpointsFromEnv must carry the documented override variables (SCARLIHQ_AIRUNTIME_*_URL)"
         return
@@ -2527,8 +2527,8 @@ check_29_ai_runtime_adapters() {
         fail "the prober must state the honesty matrix on one line (a standing-but-unready server is DEGRADED, a dead one is UNAVAILABLE)"
         return
     fi
-    if ! grep -q '/api/tags' "$prober"; then
-        fail "the prober must ask ollama on /api/tags (the CF-2 documented health surface for that provider)"
+    if grep -q 'return "/api/tags"' "$prober"; then
+        fail "the prober must not carry the removed ollama /api/tags health surface (v21.2 C2a — every remaining tier probes /health)"
         return
     fi
 
@@ -2615,7 +2615,7 @@ check_29_ai_runtime_adapters() {
         fi
     done
 
-    pass "universal AI runtime CF-2: the transport layer BEHIND the pure contract (internal/airt imports internal/airuntime, the contract stays pure — check 28 scans it whole), closed endpoint shape w/ the API-map defaults (30000/8089/11438/11435) + the cloud-gateway guard BY NAME (dotted hosts, https, userinfo, paths, implicit ports rejected — invalid env overrides abort, never a silent fall-back), LocalAdapter per tier over the OpenAI-compatible wire w/ never-coerced finish reasons + stream:false + 30s/1MiB bounds, the prober honesty matrix (2xx HEALTHY / standing-but-unready DEGRADED-serves / dead UNAVAILABLE / never-probed UNKNOWN; /health + /api/tags; concurrent tier-ordered rounds), the failover executor (pure CF-1 router replanned per request, attribution survives failover, ErrAllAdaptersFailed carries the attempts — fail-closed not fail-blind), no listener in the transport (dial-out only), the REST surface /api/ai/health|models|probe|chat Bearer-gated + 503-until-opt-in, main.go + compose wiring (SCARLIHQ_AIRUNTIME_ENABLED/_URL/_MODELS/_PROBE_INTERVAL), design doc genre + CF-2 stamped DONE, README v19.6.1 surface, cloud-token scan clean"
+    pass "universal AI runtime CF-2: the transport layer BEHIND the pure contract (internal/airt imports internal/airuntime, the contract stays pure — check 28 scans it whole), closed endpoint shape w/ the API-map defaults (30000/8089/11438; ollama 11435 removed v21.2) + the cloud-gateway guard BY NAME (dotted hosts, https, userinfo, paths, implicit ports rejected — invalid env overrides abort, never a silent fall-back), LocalAdapter per tier over the OpenAI-compatible wire w/ never-coerced finish reasons + stream:false + 30s/1MiB bounds, the prober honesty matrix (2xx HEALTHY / standing-but-unready DEGRADED-serves / dead UNAVAILABLE / never-probed UNKNOWN; /health on every tier; concurrent tier-ordered rounds), the failover executor (pure CF-1 router replanned per request, attribution survives failover, ErrAllAdaptersFailed carries the attempts — fail-closed not fail-blind), no listener in the transport (dial-out only), the REST surface /api/ai/health|models|probe|chat Bearer-gated + 503-until-opt-in, main.go + compose wiring (SCARLIHQ_AIRUNTIME_ENABLED/_URL/_MODELS/_PROBE_INTERVAL), design doc genre + CF-2 stamped DONE, README v19.6.1 surface, cloud-token scan clean"
 }
 
 # ===========================================================================
@@ -2905,7 +2905,7 @@ check_31_ai_transport_boundary() {
     fi
     code_hits=$(_strip_go_comments "$adapter" | grep -c 'func ChatBudget' || true)
     if [[ "$code_hits" -eq 0 ]]; then
-        fail "the end-to-end budget must be defined ONCE (airt.ChatBudget — per-attempt x the closed four-tier set, KPK-02)"
+        fail "the end-to-end budget must be defined ONCE (airt.ChatBudget — per-attempt x the closed three-tier set, KPK-02)"
         return
     fi
     # --- KPK-02: the executor reports the expiry BY NAME (a deliberate
@@ -3024,7 +3024,7 @@ check_31_ai_transport_boundary() {
         fi
     done
 
-    pass "universal AI runtime transport hardening (v19.6.3, the v19.6.1 KpK audit remediation): the local-only HTTP client closed at THREE layers (no redirects — http.ErrUseLastResponse, a 3xx is the failure it is, the POST body is the private conversation; no ambient proxy — Proxy: nil, env never steers local AI traffic; dial-guarded — loopback + the configured endpoint hosts only, defense in depth), ONE http.Client constructor in the whole package (transport.go, both adapter and prober ride it), the end-to-end timeout contract (airt.ChatBudget = per-attempt x the closed four-tier set, SCARLIHQ_AIRUNTIME_CHAT_TIMEOUT within the 300s named bound, the API imposes the budget as the request deadline, ErrBudgetExpired answers the DELIBERATE 504 w/ attempts on both /api/ai/chat and /api/ai/propose, the write path extends beyond the budget via ResponseController so a legitimate slow local generation is written), the regression proofs as tests (307/308 zero-bytes redirect refusal, ambient-proxy refusal, dial guard, delayed-primary-fallback-within-budget, expiry-by-name, 504 + redirect end-to-end through the mux), the security map truths (REST auth ≠ inference port auth — KPK-19.6.1-P2-02; registry NOT durable until CF-4 — KPK-19.6.1-P2-03), README v19.6.3 surface + release notes genre"
+    pass "universal AI runtime transport hardening (v19.6.3, the v19.6.1 KpK audit remediation): the local-only HTTP client closed at THREE layers (no redirects — http.ErrUseLastResponse, a 3xx is the failure it is, the POST body is the private conversation; no ambient proxy — Proxy: nil, env never steers local AI traffic; dial-guarded — loopback + the configured endpoint hosts only, defense in depth), ONE http.Client constructor in the whole package (transport.go, both adapter and prober ride it), the end-to-end timeout contract (airt.ChatBudget = per-attempt x the closed three-tier set, SCARLIHQ_AIRUNTIME_CHAT_TIMEOUT within the 300s named bound, the API imposes the budget as the request deadline, ErrBudgetExpired answers the DELIBERATE 504 w/ attempts on both /api/ai/chat and /api/ai/propose, the write path extends beyond the budget via ResponseController so a legitimate slow local generation is written), the regression proofs as tests (307/308 zero-bytes redirect refusal, ambient-proxy refusal, dial guard, delayed-primary-fallback-within-budget, expiry-by-name, 504 + redirect end-to-end through the mux), the security map truths (REST auth ≠ inference port auth — KPK-19.6.1-P2-02; registry NOT durable until CF-4 — KPK-19.6.1-P2-03), README v19.6.3 surface + release notes genre"
 }
 
 # ===========================================================================
@@ -4621,12 +4621,12 @@ check_39_backend_capability_planner_v19_7_2() {
 
     # --- §7.2: the backend capability contract — BackendID +
     # BackendCapabilities + the CLOSED registry (the roadmap's own const
-    # block: sglang/vllm/beellama/ollama/infer_ssd).
+    # block: sglang/vllm/beellama/infer_ssd — ollama removed in v21.2).
     if ! grep -q 'type BackendID string' "$backends_go" || ! grep -q 'type BackendCapabilities struct' "$backends_go"; then
         fail "the §7.2 contract types must exist (BackendID + BackendCapabilities — the field set is the contract)"
         return
     fi
-    for b in BackendSGLang BackendVLLM BackendBeeLlama BackendOllama BackendInferSSD; do
+    for b in BackendSGLang BackendVLLM BackendBeeLlama BackendInferSSD; do
         if ! grep -q "$b BackendID" "$backends_go"; then
             fail "the closed capability enumeration must carry $b (roadmap §7.2's own const block)"
             return
@@ -5769,9 +5769,10 @@ check_47_manifests_v21_2() {
 # removed router (they use the ScarliHQ own gateway, check_46).
 # Comment-only lines are stripped before scanning and historical docs
 # (*.md release notes / upgrade reports) are never scanned: history may
-# name the removed stacks, active wiring may not. The Go provider
-# enumeration (internal/airuntime, checks 28/29/39) is NOT the default
-# assembly and is deliberately out of scope here.
+# name the removed stacks, active wiring may not. v21.2 C2a extends
+# this to the Go enumeration: no ProviderOllama/BackendOllama/TierOllama
+# symbol may exist in scarlihq Go code (tests asserting rejection by
+# string name are fine — they do not carry the symbol).
 check_48_removal_v21_2() {
     echo "--- [48] v21.2 C1 removal: removed stacks absent from the default assembly"
     local d f hits
@@ -5827,7 +5828,13 @@ check_48_removal_v21_2() {
             return
         fi
     done
-    pass "v21.2 C1 removal: no ai/ollama|ai/litellm|ai/smg, no generate-litellm-config.sh, ports 4000/4001/11435 unwired in default composes/installer/env template, hermes/pi-bolt configs off the removed router"
+    # C2a: the Go provider/backend enumeration is closed without ollama.
+    hits=$(grep -rnE 'ProviderOllama|BackendOllama|TierOllama' "$REPO_DIR/scarlihq" --include='*.go' | wc -l || true)
+    if [[ "$hits" -gt 0 ]]; then
+        fail "Go enumeration still carries a removed ollama symbol ($hits hit(s), v21.2 C2a)"
+        return
+    fi
+    pass "v21.2 removal: no ai/ollama|ai/litellm|ai/smg, no generate-litellm-config.sh, ports 4000/4001/11435 unwired in default composes/installer/env template, hermes/pi-bolt configs off the removed router, Go enumeration closed without ollama (C2a)"
 }
 
 # ===========================================================================
