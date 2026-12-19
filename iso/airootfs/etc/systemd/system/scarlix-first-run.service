@@ -1,0 +1,12 @@
+[Unit]
+Description=ScarLiXoS first-run hardware report (skeleton, v21.1 slice A)
+After=network.target
+ConditionPathExists=!/var/lib/scarlix/.first-run-done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/scarlix-first-run
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
