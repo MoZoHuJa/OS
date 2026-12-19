@@ -5,7 +5,7 @@
 # verify release integrity after install/upgrade (was: no manifest → silent
 # tampering / partial-upgrade risk).
 # v18.8.3 P2 (P2-11): Expanded manifest — now includes docker-compose files,
-#   litellm config, Dockerfiles, install.sh, generate-env.sh, etc. (was: only
+#   gateway config, Dockerfiles, install.sh, generate-env.sh, etc. (was: only
 #   host bin scripts + models.yaml + VERSION → couldn't detect tampering of
 #   compose files or Dockerfiles.)
 #
@@ -46,7 +46,6 @@ CRITICAL_FILES=(
   /usr/local/bin/download-models.sh
   /usr/local/bin/model-manager.sh
   /usr/local/bin/generate-sha256sums.sh
-  /usr/local/bin/generate-litellm-config.sh
   # v19.1.14: Added new Go binaries + scarlix CLI
   /usr/local/bin/scarlix
   /usr/local/bin/scarlix-smoke-test.sh
@@ -64,9 +63,6 @@ CRITICAL_FILES=(
   /opt/scarlix/ai/sglang/docker-compose.yml
   /opt/scarlix/ai/vllm/docker-compose.yml
   /opt/scarlix/ai/llamacpp/docker-compose.yml
-  /opt/scarlix/ai/ollama/docker-compose.yml
-  /opt/scarlix/ai/litellm/docker-compose.yml
-  /opt/scarlix/ai/litellm/config.yaml
   /opt/scarlix/ai/comfyui/docker-compose.yml
   /opt/scarlix/gaming/docker-compose.yml
   /opt/scarlix/scarlihq/docker-compose.yml
