@@ -1,0 +1,13 @@
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -5997,8 +5997,8 @@
+     pass "v21.3 Hive: opt-in registry + delegation, scoped tokens, approval gate, closed capabilities"
+ }
+ 
+-# check_53 — v21.1 slice A Arch ISO Alpha profile: archiso skeleton.
+-# Arch-only repositories, no EndeavourOS/AUR/calamares in the image;
++# check_53 — v21.1 slice A Arch ISO Alpha profile: archiso skeleton,
++# Arch-only repositories, no EndeavourOS/AUR/calamares in the image,
+ # report-only first-run. Validation only — the ISO is not built here.
+ check_53_iso_profile_v21_1() {
+     echo "--- [53] v21.1 Arch ISO profile (validation only, ISO not built)"
