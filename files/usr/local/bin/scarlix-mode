@@ -421,10 +421,21 @@ check_model_exists() {
 # rollback. This is the only remaining reference to those runtimes in
 # this script: they are never started, configured or health-checked.
 stop_legacy_containers() {
-  local legacy
+  local legacy image
   for legacy in ollama-agent litellm smg; do
-    docker stop "$legacy" >/dev/null 2>&1 || true
-    docker rm "$legacy" >/dev/null 2>&1 || true
+    # Image guard (v21.2 C2a): only remove a container whose image
+    # actually is the retired stack — a same-named operator container
+    # running something else is left alone.
+    image=$(docker inspect -f '{{.Config.Image}}' "$legacy" 2>/dev/null) || continue
+    case "$legacy:$image" in
+      ollama-agent:*ollama*|litellm:*litellm*|smg:*smg*)
+        docker stop "$legacy" >/dev/null 2>&1 || true
+        docker rm "$legacy" >/dev/null 2>&1 || true
+        ;;
+      *)
+        log "Legacy-named container $legacy runs image '$image' (not the retired stack) — left untouched"
+        ;;
+    esac
   done
 }
 

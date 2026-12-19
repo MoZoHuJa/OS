@@ -128,7 +128,6 @@ func newPlannerFixture() *plannerFixture {
 	policy.Images = map[airuntime.BackendID]string{
 		airuntime.BackendSGLang:   "ghcr.io/scarlix/sglang:v0.4@sha256:" + strings.Repeat("11", 32),
 		airuntime.BackendBeeLlama: "ghcr.io/scarlix/beellama:b27@sha256:" + strings.Repeat("22", 32),
-		airuntime.BackendOllama:   "ghcr.io/scarlix/ollama:0.6@sha256:" + strings.Repeat("33", 32),
 	}
 	return &plannerFixture{
 		snap: snap,
@@ -635,7 +634,7 @@ func TestPlanPriorityTieBreak(t *testing.T) {
 	// The operator reverses the priority — the SAME request selects
 	// vllm (the order is policy territory, structurally unreachable
 	// from the request).
-	f.policy.PriorityBackends = []airuntime.BackendID{airuntime.BackendVLLM, airuntime.BackendSGLang, airuntime.BackendBeeLlama, airuntime.BackendOllama}
+	f.policy.PriorityBackends = []airuntime.BackendID{airuntime.BackendVLLM, airuntime.BackendSGLang, airuntime.BackendBeeLlama}
 	res2 := f.planner(t).Plan(baseRequest())
 	if !res2.Selected || res2.Plan.BackendID != airuntime.BackendVLLM {
 		t.Fatalf("the reversed policy must select vllm, got %s", res2.Plan.BackendID)

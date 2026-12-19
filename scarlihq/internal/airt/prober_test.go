@@ -13,15 +13,14 @@ import (
 )
 
 // endpointsFromServers maps live test servers onto a complete endpoint
-// set (the closed four-tier stack over loopback — httptest binds
+// set (the closed three-tier stack over loopback — httptest binds
 // 127.0.0.1).
-func endpointsFromServers(t *testing.T, sglang, vllm, beellama, ollama string) map[airuntime.Provider]Endpoint {
+func endpointsFromServers(t *testing.T, sglang, vllm, beellama string) map[airuntime.Provider]Endpoint {
 	t.Helper()
 	endpoints := map[airuntime.Provider]Endpoint{
 		airuntime.ProviderSGLang:   Endpoint(sglang),
 		airuntime.ProviderVLLM:     Endpoint(vllm),
 		airuntime.ProviderBeeLlama: Endpoint(beellama),
-		airuntime.ProviderOllama:   Endpoint(ollama),
 	}
 	if err := validateEndpointSet(endpoints); err != nil {
 		t.Fatalf("test endpoints must validate: %v", err)
@@ -38,7 +37,7 @@ func TestProbeHealthy(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-	endpoints := endpointsFromServers(t, server.URL, server.URL, server.URL, server.URL)
+	endpoints := endpointsFromServers(t, server.URL, server.URL, server.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -57,32 +56,6 @@ func TestProbeHealthy(t *testing.T) {
 	}
 }
 
-func TestProbeOllamaUsesTagsSurface(t *testing.T) {
-	// Ollama exposes /api/tags (its healthcheck is `ollama list`); /health
-	// does not exist there — the prober must ask the documented surface.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/tags" {
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"models":[]}`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	endpoints := endpointsFromServers(t, server.URL, server.URL, server.URL, server.URL)
-	prober, err := NewProber(endpoints, DefaultProbeTimeout)
-	if err != nil {
-		t.Fatalf("prober: %v", err)
-	}
-	obs, err := prober.Probe(context.Background(), airuntime.ProviderOllama)
-	if err != nil {
-		t.Fatalf("probe ollama: %v", err)
-	}
-	if obs.State != airuntime.HealthHealthy {
-		t.Fatalf("a 2xx /api/tags answer is HEALTHY — observed %s", obs.State)
-	}
-}
-
 func TestProbeDegraded(t *testing.T) {
 	// A standing-but-unready server: 503 while the model loads — DEGRADED
 	// (it serves honestly; the adapter failure path handles the rest).
@@ -90,7 +63,7 @@ func TestProbeDegraded(t *testing.T) {
 		http.Error(w, "loading", http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	endpoints := endpointsFromServers(t, server.URL, server.URL, server.URL, server.URL)
+	endpoints := endpointsFromServers(t, server.URL, server.URL, server.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -115,7 +88,7 @@ func TestProbeUnavailableRefused(t *testing.T) {
 	}
 	dead := "http://" + listener.Addr().String()
 	listener.Close()
-	endpoints := endpointsFromServers(t, dead, dead, dead, dead)
+	endpoints := endpointsFromServers(t, dead, dead, dead)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -138,7 +111,7 @@ func TestProbeUnavailableTimeout(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-	endpoints := endpointsFromServers(t, server.URL, server.URL, server.URL, server.URL)
+	endpoints := endpointsFromServers(t, server.URL, server.URL, server.URL)
 	prober, err := NewProber(endpoints, 50*time.Millisecond)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -163,8 +136,8 @@ func TestProbeInvalidProvider(t *testing.T) {
 }
 
 func TestProbeAllTierOrderAndCompleteness(t *testing.T) {
-	// One healthy tier, one degraded, one dead, one ollama-healthy: the
-	// round must return ALL FOUR observations in tier order.
+	// One healthy tier, one degraded, one dead: the round must return
+	// ALL THREE observations in tier order.
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer healthy.Close()
 	degraded := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "x", http.StatusBadGateway) }))
@@ -172,16 +145,8 @@ func TestProbeAllTierOrderAndCompleteness(t *testing.T) {
 	listener, _ := net.Listen("tcp", "127.0.0.1:0")
 	dead := "http://" + listener.Addr().String()
 	listener.Close()
-	ollamaOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/tags" {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer ollamaOK.Close()
 
-	endpoints := endpointsFromServers(t, healthy.URL, degraded.URL, dead, ollamaOK.URL)
+	endpoints := endpointsFromServers(t, healthy.URL, degraded.URL, dead)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -190,11 +155,11 @@ func TestProbeAllTierOrderAndCompleteness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("probe all: %v", err)
 	}
-	if len(observations) != 4 {
+	if len(observations) != 3 {
 		t.Fatalf("every provider gets an observation — a dead tier is observed UNAVAILABLE, never omitted; got %d", len(observations))
 	}
-	wantOrder := []airuntime.Provider{airuntime.ProviderSGLang, airuntime.ProviderVLLM, airuntime.ProviderBeeLlama, airuntime.ProviderOllama}
-	wantState := []airuntime.HealthState{airuntime.HealthHealthy, airuntime.HealthDegraded, airuntime.HealthUnavailable, airuntime.HealthHealthy}
+	wantOrder := []airuntime.Provider{airuntime.ProviderSGLang, airuntime.ProviderVLLM, airuntime.ProviderBeeLlama}
+	wantState := []airuntime.HealthState{airuntime.HealthHealthy, airuntime.HealthDegraded, airuntime.HealthUnavailable}
 	for i, p := range wantOrder {
 		if observations[i].Provider != p {
 			t.Fatalf("observations must return in tier order: position %d must be %s, got %s", i, p, observations[i].Provider)
@@ -211,7 +176,7 @@ func TestProbeAllAndObserveRecords(t *testing.T) {
 	listener, _ := net.Listen("tcp", "127.0.0.1:0")
 	dead := "http://" + listener.Addr().String()
 	listener.Close()
-	endpoints := endpointsFromServers(t, healthy.URL, dead, dead, dead)
+	endpoints := endpointsFromServers(t, healthy.URL, dead, dead)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -227,7 +192,7 @@ func TestProbeAllAndObserveRecords(t *testing.T) {
 	if !table.Serves(airuntime.ProviderSGLang) {
 		t.Fatal("after a HEALTHY round the tier must serve (trust is earned by observation)")
 	}
-	if table.Serves(airuntime.ProviderOllama) {
+	if table.Serves(airuntime.ProviderBeeLlama) {
 		t.Fatal("after an UNAVAILABLE round the tier must not serve")
 	}
 	// A nil table is rejected by name.
@@ -239,7 +204,7 @@ func TestProbeAllAndObserveRecords(t *testing.T) {
 func TestProberStart(t *testing.T) {
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer healthy.Close()
-	endpoints := endpointsFromServers(t, healthy.URL, healthy.URL, healthy.URL, healthy.URL)
+	endpoints := endpointsFromServers(t, healthy.URL, healthy.URL, healthy.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -280,9 +245,9 @@ func TestProberConstruction(t *testing.T) {
 		t.Fatal("a nil endpoint set must be rejected")
 	}
 	partial := DefaultEndpoints()
-	delete(partial, airuntime.ProviderOllama)
+	delete(partial, airuntime.ProviderBeeLlama)
 	if _, err := NewProber(partial, DefaultProbeTimeout); err == nil {
-		t.Fatal("an incomplete endpoint set must be rejected (all four tiers always)")
+		t.Fatal("an incomplete endpoint set must be rejected (all three tiers always)")
 	}
 	if _, err := NewProber(DefaultEndpoints(), 0); err == nil {
 		t.Fatal("a non-positive timeout must be rejected")
@@ -293,7 +258,7 @@ func TestProberConstruction(t *testing.T) {
 // KPK-04 (v19.6.4): a CANCELLED round is not evidence about the providers.
 // Every test here is a REGRESSION for the audit finding — a cancelled
 // probe round used to convert context.Canceled into UNAVAILABLE
-// observations and overwrite all four providers' last-known-good health.
+// observations and overwrite all three providers' last-known-good health.
 // ---------------------------------------------------------------------------
 
 // TestProbeCancelledContextRefusesToFabricate: a single probe against an
@@ -304,7 +269,7 @@ func TestProberConstruction(t *testing.T) {
 func TestProbeCancelledContextRefusesToFabricate(t *testing.T) {
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer healthy.Close()
-	endpoints := endpointsFromServers(t, healthy.URL, healthy.URL, healthy.URL, healthy.URL)
+	endpoints := endpointsFromServers(t, healthy.URL, healthy.URL, healthy.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -324,17 +289,17 @@ func TestProbeCancelledContextRefusesToFabricate(t *testing.T) {
 }
 
 // TestProbeAllCancelledRoundPreservesLastKnownGood: the KPK-04 acceptance
-// path end-to-end — seed all four providers HEALTHY through a real round,
+// path end-to-end — seed all three providers HEALTHY through a real round,
 // then start a round against DELAYED endpoints and cancel the caller's
 // context before the probes complete: ProbeAllAndObserve must return
 // context.Canceled and the health table must still contain the ORIGINAL
 // observations (states AND timestamps — a cancelled caller overwrites
 // nothing).
 func TestProbeAllCancelledRoundPreservesLastKnownGood(t *testing.T) {
-	// Seed: a fast healthy round first — all four tiers observed HEALTHY.
+	// Seed: a fast healthy round first — all three tiers observed HEALTHY.
 	seed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer seed.Close()
-	endpoints := endpointsFromServers(t, seed.URL, seed.URL, seed.URL, seed.URL)
+	endpoints := endpointsFromServers(t, seed.URL, seed.URL, seed.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -358,7 +323,7 @@ func TestProbeAllCancelledRoundPreservesLastKnownGood(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer delayed.Close()
-	delayedEndpoints := endpointsFromServers(t, delayed.URL, delayed.URL, delayed.URL, delayed.URL)
+	delayedEndpoints := endpointsFromServers(t, delayed.URL, delayed.URL, delayed.URL)
 	delayedProber, err := NewProber(delayedEndpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("delayed prober: %v", err)
@@ -396,7 +361,7 @@ func TestProbeAllCancelledRoundPreservesLastKnownGood(t *testing.T) {
 func TestProbeAllDeadlineExpiredRoundAborts(t *testing.T) {
 	seed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer seed.Close()
-	endpoints := endpointsFromServers(t, seed.URL, seed.URL, seed.URL, seed.URL)
+	endpoints := endpointsFromServers(t, seed.URL, seed.URL, seed.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -416,7 +381,7 @@ func TestProbeAllDeadlineExpiredRoundAborts(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer delayed.Close()
-	delayedEndpoints := endpointsFromServers(t, delayed.URL, delayed.URL, delayed.URL, delayed.URL)
+	delayedEndpoints := endpointsFromServers(t, delayed.URL, delayed.URL, delayed.URL)
 	delayedProber, err := NewProber(delayedEndpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("delayed prober: %v", err)
@@ -437,7 +402,7 @@ func TestProbeAllDeadlineExpiredRoundAborts(t *testing.T) {
 // with the parent context LIVE, a genuinely dead endpoint IS observed
 // UNAVAILABLE and recorded (the honest matrix is preserved: cancellation
 // stops poisoning the table, real failures still land in it). Only the
-// dead tier goes non-serving; the three live tiers stay HEALTHY.
+// dead tier goes non-serving; the two live tiers stay HEALTHY.
 func TestProbeAllGenuineFailureOnlyThatProvider(t *testing.T) {
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer healthy.Close()
@@ -447,7 +412,7 @@ func TestProbeAllGenuineFailureOnlyThatProvider(t *testing.T) {
 	}
 	dead := "http://" + listener.Addr().String()
 	listener.Close()
-	endpoints := endpointsFromServers(t, dead, healthy.URL, healthy.URL, healthy.URL)
+	endpoints := endpointsFromServers(t, dead, healthy.URL, healthy.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -457,13 +422,13 @@ func TestProbeAllGenuineFailureOnlyThatProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a live round with one dead tier must complete (fail-closed, not fail-blind): %v", err)
 	}
-	if len(observations) != 4 || observations[0].State != airuntime.HealthUnavailable {
+	if len(observations) != 3 || observations[0].State != airuntime.HealthUnavailable {
 		t.Fatalf("the dead tier must be observed UNAVAILABLE (the parent context is live — a genuine failure, recorded), got %d observations", len(observations))
 	}
 	if table.Serves(airuntime.ProviderSGLang) {
 		t.Fatal("the dead tier must not serve after a genuine UNAVAILABLE observation")
 	}
-	for _, p := range []airuntime.Provider{airuntime.ProviderVLLM, airuntime.ProviderBeeLlama, airuntime.ProviderOllama} {
+	for _, p := range []airuntime.Provider{airuntime.ProviderVLLM, airuntime.ProviderBeeLlama} {
 		if !table.Serves(p) {
 			t.Fatalf("the live tiers must stay serving (only the dead tier is UNAVAILABLE) — %s", p)
 		}
@@ -485,7 +450,7 @@ func TestProberLoopSlowTierStaysGenuine(t *testing.T) {
 	defer fast.Close()
 	// Probe timeout 50ms, round budget 100ms: the slow tier's client
 	// timeout (50ms) fires well before the round budget — UNAVAILABLE.
-	endpoints := endpointsFromServers(t, slow.URL, fast.URL, fast.URL, fast.URL)
+	endpoints := endpointsFromServers(t, slow.URL, fast.URL, fast.URL)
 	prober, err := NewProber(endpoints, 50*time.Millisecond)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -499,7 +464,7 @@ func TestProberLoopSlowTierStaysGenuine(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if !table.Serves(airuntime.ProviderSGLang) && table.Snapshot(airuntime.ProviderSGLang).State == airuntime.HealthUnavailable {
-			if table.Serves(airuntime.ProviderVLLM) && table.Serves(airuntime.ProviderBeeLlama) && table.Serves(airuntime.ProviderOllama) {
+			if table.Serves(airuntime.ProviderVLLM) && table.Serves(airuntime.ProviderBeeLlama) && table.Serves(airuntime.ProviderBeeLlama) {
 				return // the loop classified the slow tier genuinely, fast tiers healthy
 			}
 		}
@@ -524,10 +489,10 @@ func TestProberLoopSlowTierStaysGenuine(t *testing.T) {
 // context-identifiable error and the health table must preserve every
 // previous state and timestamp (zero writes, no partial batch visible).
 func TestProbeAllCancelBetweenRoundAndCommit(t *testing.T) {
-	// Seed: a fast healthy round first — all four tiers observed HEALTHY.
+	// Seed: a fast healthy round first — all three tiers observed HEALTHY.
 	seed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer seed.Close()
-	endpoints := endpointsFromServers(t, seed.URL, seed.URL, seed.URL, seed.URL)
+	endpoints := endpointsFromServers(t, seed.URL, seed.URL, seed.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
@@ -550,8 +515,8 @@ func TestProbeAllCancelBetweenRoundAndCommit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	prober.preCommit = func(observations []airuntime.Observation) {
-		if len(observations) != 4 {
-			t.Errorf("the seam must see the completed round's four observations, got %d", len(observations))
+		if len(observations) != 3 {
+			t.Errorf("the seam must see the completed round's three observations, got %d", len(observations))
 		}
 		cancel() // the caller walks away exactly here — after the probes, before the commit
 	}
@@ -583,13 +548,13 @@ func TestProbeAllCancelBetweenRoundAndCommit(t *testing.T) {
 func TestProbeAllCommitAfterSeamStillCommits(t *testing.T) {
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer healthy.Close()
-	endpoints := endpointsFromServers(t, healthy.URL, healthy.URL, healthy.URL, healthy.URL)
+	endpoints := endpointsFromServers(t, healthy.URL, healthy.URL, healthy.URL)
 	prober, err := NewProber(endpoints, DefaultProbeTimeout)
 	if err != nil {
 		t.Fatalf("prober: %v", err)
 	}
 	prober.preCommit = func(observations []airuntime.Observation) {
-		if len(observations) != 4 {
+		if len(observations) != 3 {
 			t.Errorf("the seam must see the completed round, got %d", len(observations))
 		}
 	}

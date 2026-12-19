@@ -224,7 +224,14 @@ if [ -f "$MODELS_YAML" ]; then
     [ -d "$SGLANG_PATH" ] && [ -f "$SGLANG_PATH/config.json" ] && pass "SGLang model exists" || warn "SGLang model not downloaded — run: download-models.sh"
 
     BEE_FILE=$(yq -r '.beellama.hf_file' "$MODELS_YAML" 2>/dev/null || echo "")
-    [ -f "/models/${BEE_FILE}" ] && pass "BeeLlama model exists: /models/${BEE_FILE}" || warn "BeeLlama model not downloaded"
+    # v21.2: BeeLlama is the ONLY CPU fallback left (ollama removed) — a
+    # missing GGUF is a FAIL, not a warning: without it the gateway has
+    # no T2 to fail over to.
+    if [ -n "$BEE_FILE" ] && [ "$BEE_FILE" != "null" ] && [ -f "/models/${BEE_FILE}" ]; then
+      pass "BeeLlama model exists: /models/${BEE_FILE}"
+    else
+      fail "BeeLlama GGUF missing (/models/${BEE_FILE:-<unset>}) — the only CPU fallback (T2); run: download-models.sh"
+    fi
 
     HF_REPO=$(yq -r '.sglang.hf_repo' "$MODELS_YAML" 2>/dev/null || echo "")
     [ -n "$HF_REPO" ] && [ "$HF_REPO" != "null" ] && pass "SGLang hf_repo: $HF_REPO" || warn "SGLang hf_repo not set"

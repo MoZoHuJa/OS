@@ -267,7 +267,7 @@ func TestAdmitBackendGates(t *testing.T) {
 	// Not declared by the manifest.
 	f := newAdmissionFixture()
 	req := baseRequest()
-	req.BackendID = "ollama"
+	req.BackendID = "vllm" // valid backend, not declared by the manifest
 	d := f.manager(t).Admit(req)
 	if d.Allowed || d.ReasonCode != ReasonBackendNotDeclared {
 		t.Fatalf("decision=%+v, want backend-not-declared", d)

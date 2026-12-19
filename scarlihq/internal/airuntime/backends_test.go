@@ -18,12 +18,12 @@ func TestBackendRegistryClosedAndValidated(t *testing.T) {
 		t.Fatalf("the closed registry must validate: %v", err)
 	}
 	all := AllBackends()
-	if len(all) != 5 {
-		t.Fatalf("the closed capability enumeration must carry 5 members (sglang/vllm/beellama/ollama/infer_ssd — roadmap §7.2's own const block), got %d", len(all))
+	if len(all) != 4 {
+		t.Fatalf("the closed capability enumeration must carry 4 members (sglang/vllm/beellama/infer_ssd — ollama removed in v21.2), got %d", len(all))
 	}
 	want := map[BackendID]bool{
 		BackendSGLang: true, BackendVLLM: true, BackendBeeLlama: true,
-		BackendOllama: true, BackendInferSSD: true,
+		BackendInferSSD: true,
 	}
 	for _, b := range all {
 		if !want[b] {
@@ -72,10 +72,6 @@ func TestBackendCapabilitiesForEveryMember(t *testing.T) {
 	if beellama.RequiresGPU || !containsStr(beellama.ModelFormats, "gguf") {
 		t.Fatalf("beellama is the CPU gguf tier: %+v", beellama)
 	}
-	ollama, _ := BackendCapabilitiesFor(BackendOllama)
-	if ollama.RequiresGPU {
-		t.Fatalf("ollama is a CPU tier: %+v", ollama)
-	}
 	infer, _ := BackendCapabilitiesFor(BackendInferSSD)
 	if !infer.Experimental || !infer.SupportsSSDExperts || !infer.RequiresGPU {
 		t.Fatalf("infer_ssd is the declared-future SSD-expert backend: %+v", infer)
@@ -111,7 +107,7 @@ func TestBackendRowsAreCopies(t *testing.T) {
 	}
 }
 
-// TestProviderBackendAlignment: the four real runtimes map 1:1;
+// TestProviderBackendAlignment: the three real runtimes map 1:1;
 // infer_ssd is the honest named error (no v19.7.2 adapter — v19.8.0).
 func TestProviderBackendAlignment(t *testing.T) {
 	pairs := []struct {
@@ -121,7 +117,6 @@ func TestProviderBackendAlignment(t *testing.T) {
 		{ProviderSGLang, BackendSGLang},
 		{ProviderVLLM, BackendVLLM},
 		{ProviderBeeLlama, BackendBeeLlama},
-		{ProviderOllama, BackendOllama},
 	}
 	for _, pair := range pairs {
 		b, err := BackendForProvider(pair.p)
@@ -143,7 +138,7 @@ func TestProviderBackendAlignment(t *testing.T) {
 // order; infer_ssd ranks last (never preferred while adapter-less).
 func TestBackendTiers(t *testing.T) {
 	want := map[BackendID]int{
-		BackendSGLang: 1, BackendVLLM: 2, BackendBeeLlama: 3, BackendOllama: 4, BackendInferSSD: 99,
+		BackendSGLang: 1, BackendVLLM: 2, BackendBeeLlama: 3, BackendInferSSD: 99,
 	}
 	for b, tier := range want {
 		got, err := BackendTier(b)
@@ -161,8 +156,8 @@ func TestBackendTiers(t *testing.T) {
 func TestRegistryViewDeterministic(t *testing.T) {
 	v1 := RegistryView()
 	v2 := RegistryView()
-	if len(v1) != 5 {
-		t.Fatalf("the view must carry all 5 rows, got %d", len(v1))
+	if len(v1) != 4 {
+		t.Fatalf("the view must carry all 4 rows, got %d", len(v1))
 	}
 	for i := 1; i < len(v1); i++ {
 		if v1[i-1].BackendID >= v1[i].BackendID {
@@ -205,7 +200,7 @@ func TestBackendRegistryV19_8_0(t *testing.T) {
 	// Every other row keeps SupportsExpertPack=false: the pack is a
 	// SGLang artifact (§8.1's conceptual split — cross-engine pack
 	// compatibility is not claimed anywhere).
-	for _, b := range []BackendID{BackendVLLM, BackendBeeLlama, BackendOllama, BackendInferSSD} {
+	for _, b := range []BackendID{BackendVLLM, BackendBeeLlama, BackendInferSSD} {
 		row, err := BackendCapabilitiesFor(b)
 		if err != nil {
 			t.Fatal(err)

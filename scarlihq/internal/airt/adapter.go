@@ -17,7 +17,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // Transport bounds. The 30s per-attempt default matches the stack's own
-// routing precedent (ai/smg config.yaml timeout_ms: 30000; the operator
+// routing precedent (the removed SMG router's timeout_ms: 30000; the operator
 // may widen it through SCARLIHQ_AIRUNTIME_CHAT_TIMEOUT up to
 // MaxAdapterTimeout — a named upper bound, never unbounded); the response
 // body is read through a 1 MiB limit — a runaway response must not eat
@@ -25,7 +25,7 @@ import (
 // the envelope leaves room for the servers' own decorations).
 //
 // The END-TO-END budget for one AI request is ChatBudget(perAttempt) —
-// per-attempt × the closed four-tier set, the complete honest failover
+// per-attempt × the closed three-tier set, the complete honest failover
 // walk (KPK-02, v19.6.3). The API layer imposes it as the request
 // context deadline; every attempt propagates it; the HTTP write path for
 // /api/ai/chat and /api/ai/propose is extended beyond it with a write
@@ -37,7 +37,7 @@ const (
 )
 
 // ChatBudget returns the END-TO-END budget for one AI chat request:
-// exactly the per-attempt timeout × the closed four-tier set — the
+// exactly the per-attempt timeout × the closed three-tier set — the
 // complete honest failover walk, sequential attempts and all. One
 // coherent number, documented once, imposed at the API layer (the
 // request context deadline) and propagated through every adapter and
@@ -138,12 +138,12 @@ func (a *LocalAdapter) Chat(ctx context.Context, req airuntime.Request) (airunti
 	return decodeWireResponse(a.provider, req.Model, body, time.Now().UTC())
 }
 
-// NewLocalStack builds the full four-tier transport from the endpoints
+// NewLocalStack builds the full three-tier transport from the endpoints
 // with the given per-attempt chat timeout (DefaultAdapterTimeout is the
 // stack's own precedent; SCARLIHQ_AIRUNTIME_CHAT_TIMEOUT widens it within
 // MaxAdapterTimeout — main.go validates the env once, fail-closed): one
 // LocalAdapter per tier plus the health prober (DefaultProbeTimeout).
-// All four tiers are ALWAYS present — the closed set — because health
+// All three tiers are ALWAYS present — the closed set — because health
 // gates routing, construction must not (a missing tier would be a silent
 // fail-open hole in failover). v19.6.4 (KPK-03): opts declare the trusted
 // dial networks (no option → the Docker default pools).

@@ -22,10 +22,7 @@
 //     from the engine name + the model path / hf_file name. Hard-coded in
 //     engineMeta below — these reflect the engine→format→capabilities
 //     mapping documented in docs/SCARLIX_DATA_CONTRACTS.md §4.
-//   - Present is true iff os.Stat(model_path) succeeds. For ollama (which
-//     has no local path — models are pulled on demand into /var/lib/scarlix/
-//     ollama) Present is always false (the task spec allows this: "or just
-//     set false — ollama pulls on demand").
+//   - Present is true iff os.Stat(model_path) succeeds.
 //
 // Complements (does NOT replace) the existing internal/status package, which
 // reads /var/lib/scarlix/host-status.json (the host-bridge → dashboard pipe).
@@ -46,15 +43,15 @@ import (
 
 // engineMeta captures per-engine static metadata used to normalize a model
 // section. The engine name is derived from the YAML section key (sglang,
-// vllm, beellama, ollama) and the SupportedRuntimes list uses the engine
+// vllm, beellama; the ollama section was removed in v21.2 and is ignored
+// if a stale models.yaml still carries it) and the SupportedRuntimes list uses the engine
 // name (where "llamacpp" is the canonical name for the beellama section —
 // matches the bash CLI's `engine="llamacpp"` mapping in scarlix L520).
 //
 // Fields:
 //   - Format           — "safetensors" or "gguf"
-//   - Quantization      — heuristic default ("awq" for sglang/vllm, "" for
-//     ollama — beellama overrides with q4_k_m parsed
-//     from hf_file name)
+//   - Quantization      — heuristic default ("awq" for sglang/vllm;
+//     beellama overrides with q4_k_m parsed from hf_file name)
 //   - Capabilities     — Model.Capabilities (chat/completion/tools)
 //   - SupportedRuntimes — Model.SupportedRuntimes (the runtimes that can
 //     serve this format)
@@ -69,7 +66,6 @@ type engineMeta struct {
 // from docs/SCARLIX_DATA_CONTRACTS.md §4 examples:
 //   - AWQ safetensors models are served by sglang + vllm
 //   - GGUF models are served by llamacpp
-//   - ollama pulls GGUF blobs internally but exposes them via its own API
 var engineMetadata = map[string]engineMeta{
 	"sglang": {
 		Format:            "safetensors",
@@ -89,49 +85,37 @@ var engineMetadata = map[string]engineMeta{
 		Capabilities:      []string{"chat", "completion"},
 		SupportedRuntimes: []string{"llamacpp"},
 	},
-	"ollama": {
-		Format:            "gguf",
-		Quantization:      "",
-		Capabilities:      []string{"chat", "completion"},
-		SupportedRuntimes: []string{"ollama"},
-	},
 }
 
 // modelSectionKeys is the canonical list of model sections in models.yaml.
-// Order is stable (sglang, vllm, beellama, ollama) — matches the bash CLI's
+// Order is stable (sglang, vllm, beellama) — matches the bash CLI's
 // iteration order (scarlix L518) so JSON output is reproducible across
 // invocations and matches the order humans see in `scarlix model list`.
-var modelSectionKeys = []string{"sglang", "vllm", "beellama", "ollama"}
+var modelSectionKeys = []string{"sglang", "vllm", "beellama"}
 
 // CollectModels reads models.yaml config + scans /models/ for present files.
 // Returns normalized Model structs. Empty []Model{} (never nil) if models.yaml
 // is unavailable or unparseable.
 //
 // Field population rules (see docs/SCARLIX_DATA_CONTRACTS.md §4):
-//   - ID                — the YAML section key ("sglang", "vllm", "beellama",
-//     "ollama"). Stable identifier; matches the runtime
+//   - ID                — the YAML section key ("sglang", "vllm", "beellama").
+//     Stable identifier; matches the runtime
 //     IDs in runtimeMetadata (so cross-refs work).
 //   - Path              — model_path from YAML; for beellama (which has no
 //     model_path, only hf_repo + hf_file) derive as
-//     "/models/" + basename(hf_file); for ollama
-//     (which has neither) empty string.
-//   - Format            — "safetensors" for sglang/vllm, "gguf" for beellama
-//     and ollama.
+//     "/models/" + basename(hf_file).
+//   - Format            — "safetensors" for sglang/vllm, "gguf" for beellama.
 //   - Quantization      — "awq" for sglang/vllm; "q4_k_m" for beellama
-//     (parsed from hf_file name, case-insensitive);
-//     "" for ollama.
+//     (parsed from hf_file name, case-insensitive).
 //   - Parameters        — parsed from model path / hf_file / model name
 //     (e.g. "14B" from "Qwen3-14B-AWQ"). "" if no match.
 //   - ContextLength     — read from YAML; sglang uses context_length key,
 //     vllm uses max_model_len, beellama uses context_size.
-//     Ollama has no context-length key → 0.
 //   - EstimatedVRAM     — 0 (not in models.yaml — left for future
 //     calculation in v19.1.x resource foundation).
 //   - Capabilities      — engine-derived (see engineMetadata).
 //   - SupportedRuntimes — engine-derived (see engineMetadata).
-//   - Present           — true iff os.Stat(Path) succeeds. For ollama
-//     (Path=="") always false (task spec allows this —
-//     ollama pulls on demand).
+//   - Present           — true iff os.Stat(Path) succeeds.
 func CollectModels() []Model {
 	path := resolveModelsYAML()
 	if path == "" {
@@ -161,7 +145,7 @@ func CollectModels() []Model {
 	for _, section := range modelSectionKeys {
 		sectionData, ok := raw[section]
 		if !ok || sectionData == nil {
-			// Section absent in YAML (e.g. someone deleted the ollama:
+			// Section absent in YAML (e.g. someone deleted the beellama:
 			// block). Skip — don't emit a zero-value Model that would
 			// confuse downstream consumers with a Present=false ghost.
 			continue
@@ -174,7 +158,7 @@ func CollectModels() []Model {
 // modelFromYAML converts a yq-parsed model section to a Model struct.
 //
 //   - name    = the YAML section key (used as Model.ID)
-//   - engine  = the canonical engine name (sglang/vllm/llamacpp/ollama —
+//   - engine  = the canonical engine name (sglang/vllm/llamacpp —
 //     for the beellama section the engine is "llamacpp")
 //   - raw     = the parsed section map (keys: model_path, hf_repo,
 //     hf_file, context_length, context_size, max_model_len,
@@ -197,7 +181,7 @@ func modelFromYAML(name, engine string, raw map[string]interface{}) Model {
 		}
 	}
 
-	// Extract model_path (may be empty for beellama + ollama).
+	// Extract model_path (may be empty for beellama).
 	modelPath := stringField(raw, "model_path")
 
 	// For beellama: derive model_path from hf_file if model_path
@@ -216,7 +200,7 @@ func modelFromYAML(name, engine string, raw map[string]interface{}) Model {
 
 	// Quantization: override for beellama by parsing hf_file name
 	// (Q4_K_M.gguf → "q4_k_m"). For sglang/vllm the engine default
-	// ("awq") is correct; for ollama the engine default ("") is correct.
+	// ("awq") is correct.
 	quant := meta.Quantization
 	if name == "beellama" {
 		if hfFile := stringField(raw, "hf_file"); hfFile != "" {
@@ -230,7 +214,6 @@ func modelFromYAML(name, engine string, raw map[string]interface{}) Model {
 	//   - sglang:   context_length
 	//   - vllm:     max_model_len
 	//   - beellama: context_size
-	//   - ollama:   (none — 0)
 	ctxLen := 0
 	switch name {
 	case "sglang":
@@ -254,7 +237,7 @@ func modelFromYAML(name, engine string, raw map[string]interface{}) Model {
 		params = parseParameters(stringField(raw, "model"))
 	}
 
-	// Present: true iff Path resolves on disk. For ollama (Path="") → false.
+	// Present: true iff Path resolves on disk.
 	present := false
 	if modelPath != "" {
 		if _, err := os.Stat(modelPath); err == nil {

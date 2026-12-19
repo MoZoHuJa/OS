@@ -59,16 +59,16 @@ func TestRegisterAndProvidersFor(t *testing.T) {
 	if err := r.Register(ProviderVLLM, "qwen3-14b"); err != nil {
 		t.Fatalf("register vllm/qwen3-14b (fan-out): %v", err)
 	}
-	if err := r.Register(ProviderOllama, "qwen2.5:3b"); err != nil {
-		t.Fatalf("register ollama/qwen2.5:3b: %v", err)
+	if err := r.Register(ProviderBeeLlama, "qwen2.5:3b"); err != nil {
+		t.Fatalf("register beellama/qwen2.5:3b: %v", err)
 	}
 	// Tier-ordered, deterministic listing.
 	got := r.ProvidersFor("qwen3-14b")
 	if len(got) != 2 || got[0] != ProviderSGLang || got[1] != ProviderVLLM {
 		t.Fatalf("ProvidersFor(qwen3-14b) = %v, want [sglang vllm] (tier order)", got)
 	}
-	if got := r.ProvidersFor("qwen2.5:3b"); len(got) != 1 || got[0] != ProviderOllama {
-		t.Fatalf("ProvidersFor(qwen2.5:3b) = %v, want [ollama]", got)
+	if got := r.ProvidersFor("qwen2.5:3b"); len(got) != 1 || got[0] != ProviderBeeLlama {
+		t.Fatalf("ProvidersFor(qwen2.5:3b) = %v, want [beellama]", got)
 	}
 	if got := r.ProvidersFor("never-registered"); len(got) != 0 {
 		t.Fatalf("unknown model must return no providers (the router turns that into ErrUnknownModel — never a guess), got %v", got)
@@ -82,6 +82,9 @@ func TestRegisterValidation(t *testing.T) {
 	r, _ := NewModelRegistry(16)
 	if err := r.Register("openai", "gpt-4"); err == nil {
 		t.Fatal("registering a cloud provider must be rejected (closed local-stack enumeration)")
+	}
+	if err := r.Register("ollama", "qwen2.5:3b"); err == nil {
+		t.Fatal("registering the removed ollama provider must be rejected fail-closed (v21.2 C2a)")
 	}
 	if err := r.Register(ProviderSGLang, "Bad/Model"); err == nil {
 		t.Fatal("registering a malformed model id must be rejected")
@@ -110,7 +113,7 @@ func TestRegistryBoundDistinctModelsVsFanOut(t *testing.T) {
 	// The bound counts DISTINCT models; provider fan-out on an existing
 	// model does not consume a slot.
 	r, _ := NewModelRegistry(2)
-	for _, p := range []Provider{ProviderSGLang, ProviderVLLM, ProviderBeeLlama, ProviderOllama} {
+	for _, p := range []Provider{ProviderSGLang, ProviderVLLM, ProviderBeeLlama} {
 		if err := r.Register(p, "shared-model"); err != nil {
 			t.Fatalf("fan-out of shared-model on %s must be allowed (routing info, not capacity): %v", p, err)
 		}
@@ -118,10 +121,10 @@ func TestRegistryBoundDistinctModelsVsFanOut(t *testing.T) {
 	if r.Len() != 1 {
 		t.Fatalf("fan-out consumed distinct-model slots: Len=%d, want 1", r.Len())
 	}
-	if err := r.Register(ProviderOllama, "second-model"); err != nil {
+	if err := r.Register(ProviderBeeLlama, "second-model"); err != nil {
 		t.Fatalf("second distinct model must fit the bound 2: %v", err)
 	}
-	err := r.Register(ProviderOllama, "third-model")
+	err := r.Register(ProviderBeeLlama, "third-model")
 	if err == nil {
 		t.Fatal("third distinct model must be rejected (bound 2)")
 	}
@@ -136,7 +139,7 @@ func TestListDeterministic(t *testing.T) {
 		provider Provider
 		model    ModelID
 	}{
-		{ProviderOllama, "qwen2.5:3b"},
+		{ProviderBeeLlama, "qwen2.5:3b"},
 		{ProviderSGLang, "zeta-9"},
 		{ProviderVLLM, "qwen3-14b"},
 		{ProviderSGLang, "alpha-1"},
@@ -168,10 +171,10 @@ func TestListDeterministic(t *testing.T) {
 		}
 	}
 	// Tier order in the listing + ascending models within a provider.
-	if len(first) != 4 {
-		t.Fatalf("listing has %d providers, want all 4 serving", len(first))
+	if len(first) != 3 {
+		t.Fatalf("listing has %d providers, want all 3 serving", len(first))
 	}
-	wantOrder := []Provider{ProviderSGLang, ProviderVLLM, ProviderBeeLlama, ProviderOllama}
+	wantOrder := []Provider{ProviderSGLang, ProviderVLLM, ProviderBeeLlama}
 	for i := range wantOrder {
 		if first[i].Provider != wantOrder[i] {
 			t.Fatalf("listing provider %d = %s, want %s (tier order)", i, first[i].Provider, wantOrder[i])

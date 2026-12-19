@@ -28,7 +28,7 @@ import (
 
 // proposeStack builds a real airt.Runtime over an httptest sglang that
 // answers EVERY chat with the given content (the parse outcomes become
-// deterministic), vllm/beellama/ollama on dead ports. qwen3-14b is
+// deterministic), vllm/beellama on dead ports. qwen3-14b is
 // registered on sglang only — the plan is sglang, first tier.
 func proposeStack(t *testing.T, content string) *airt.Runtime {
 	t.Helper()
@@ -54,7 +54,6 @@ func proposeStack(t *testing.T, content string) *airt.Runtime {
 		airuntime.ProviderSGLang:   airt.Endpoint(sglang.URL),
 		airuntime.ProviderVLLM:     airt.Endpoint(dead),
 		airuntime.ProviderBeeLlama: airt.Endpoint(dead),
-		airuntime.ProviderOllama:   airt.Endpoint(dead),
 	}
 	adapters, prober, err := airt.NewLocalStack(endpoints, airt.DefaultAdapterTimeout)
 	if err != nil {

@@ -36,7 +36,9 @@ import (
 
 // Provider is a closed enumeration of the real local inference stack:
 // sglang (Tier 1, GPU 0) · vllm (Tier 2, GPU 1, experimental) ·
-// beellama (Tier 3, CPU llama.cpp) · ollama (Tier 4, CPU fallback).
+// beellama (Tier 3, CPU llama.cpp). Ollama was removed from the stack
+// in v21.2 (C1 default build, C2a this enumeration): a config naming it
+// is rejected fail-closed by Validate.
 // There are deliberately no cloud-LLM providers here — the runtime
 // normalizes the LOCAL sovereign stack; it is not a cloud-LLM gateway.
 // Extending the enumeration is a deliberate, reviewed act: AllProviders,
@@ -50,8 +52,6 @@ const (
 	ProviderVLLM Provider = "vllm"
 	// ProviderBeeLlama — Tier 3 (CPU llama.cpp): offline fallback.
 	ProviderBeeLlama Provider = "beellama"
-	// ProviderOllama — Tier 4 (CPU): starter fallback.
-	ProviderOllama Provider = "ollama"
 )
 
 // AllProviders is the closed enumeration (a copy — the caller cannot
@@ -61,14 +61,13 @@ func AllProviders() []Provider {
 		ProviderSGLang,
 		ProviderVLLM,
 		ProviderBeeLlama,
-		ProviderOllama,
 	}
 }
 
 // IsValid reports whether p is part of the closed enumeration.
 func (p Provider) IsValid() bool {
 	switch p {
-	case ProviderSGLang, ProviderVLLM, ProviderBeeLlama, ProviderOllama:
+	case ProviderSGLang, ProviderVLLM, ProviderBeeLlama:
 		return true
 	}
 	return false
@@ -95,12 +94,12 @@ func (p Provider) Validate() error {
 		return fmt.Errorf("airuntime: provider %q looks like an address (port/path) — providers are local-stack tiers, not endpoints", s)
 	}
 	if !p.IsValid() {
-		return fmt.Errorf("airuntime: provider %q is not in the closed local-stack enumeration (sglang/vllm/beellama/ollama) — the runtime is not a cloud-LLM gateway", s)
+		return fmt.Errorf("airuntime: provider %q is not in the closed local-stack enumeration (sglang/vllm/beellama) — the runtime is not a cloud-LLM gateway", s)
 	}
 	return nil
 }
 
-// Tier is the failover tier of a provider (1 = primary GPU .. 4 = CPU
+// Tier is the failover tier of a provider (1 = primary GPU .. 3 = CPU
 // fallback). It encodes WHERE in DefaultFailoverOrder the provider sits.
 type Tier int
 
@@ -108,7 +107,6 @@ const (
 	TierSGLang   Tier = 1
 	TierVLLM     Tier = 2
 	TierBeeLlama Tier = 3
-	TierOllama   Tier = 4
 )
 
 // Tier returns the failover tier of p. Unknown providers are an error
@@ -125,19 +123,16 @@ func (p Provider) Tier() (Tier, error) {
 		return TierVLLM, nil
 	case ProviderBeeLlama:
 		return TierBeeLlama, nil
-	case ProviderOllama:
-		return TierOllama, nil
 	}
 	return 0, fmt.Errorf("airuntime: provider %q has no tier", p)
 }
 
-// DefaultFailoverOrder is the v19.0.6 release-locked 4-tier failover order
-// (SGLang → vLLM → BeeLlama → Ollama). It is encoded ONCE here: not a
+// DefaultFailoverOrder is the release-locked failover order
+// (SGLang → vLLM → BeeLlama; Ollama removed in v21.2). Encoded ONCE: not a
 // runtime option, not a request parameter. Changing the order is a
 // reviewed release act.
 var DefaultFailoverOrder = []Provider{
 	ProviderSGLang,
 	ProviderVLLM,
 	ProviderBeeLlama,
-	ProviderOllama,
 }

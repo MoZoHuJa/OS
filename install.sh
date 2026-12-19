@@ -1428,9 +1428,20 @@ TOKENS_EOF
   if command -v docker >/dev/null 2>&1; then
     for legacy_container in ollama-agent litellm smg; do
       if docker inspect "$legacy_container" >/dev/null 2>&1; then
-        docker stop "$legacy_container" >> "$LOG_FILE" 2>&1 || true
-        docker rm "$legacy_container" >> "$LOG_FILE" 2>&1 || true
-        ok "Retired container removed: $legacy_container (data volumes kept)"
+        # Image guard (v21.2 C2a): only remove a container whose image
+        # actually is the retired stack — a same-named operator container
+        # running something else is left alone.
+        legacy_image=$(docker inspect -f '{{.Config.Image}}' "$legacy_container" 2>/dev/null || echo "")
+        case "$legacy_container:$legacy_image" in
+          ollama-agent:*ollama*|litellm:*litellm*|smg:*smg*)
+            docker stop "$legacy_container" >> "$LOG_FILE" 2>&1 || true
+            docker rm "$legacy_container" >> "$LOG_FILE" 2>&1 || true
+            ok "Retired container removed: $legacy_container (image $legacy_image; data volumes kept)"
+            ;;
+          *)
+            warn "Container $legacy_container exists but image '$legacy_image' is not the retired stack — left untouched"
+            ;;
+        esac
       fi
     done
   fi

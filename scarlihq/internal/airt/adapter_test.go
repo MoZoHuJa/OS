@@ -84,7 +84,7 @@ func TestLocalAdapterChatRejectsInvalidRequestBeforeWire(t *testing.T) {
 		io.WriteString(w, `{}`)
 	}))
 	defer server.Close()
-	adapter, err := NewLocalAdapter(airuntime.ProviderOllama, Endpoint(server.URL), DefaultAdapterTimeout)
+	adapter, err := NewLocalAdapter(airuntime.ProviderBeeLlama, Endpoint(server.URL), DefaultAdapterTimeout)
 	if err != nil {
 		t.Fatalf("adapter: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestLocalAdapterChatTimeout(t *testing.T) {
 		io.WriteString(w, `{}`)
 	}))
 	defer server.Close()
-	adapter, err := NewLocalAdapter(airuntime.ProviderOllama, Endpoint(server.URL), 50*time.Millisecond)
+	adapter, err := NewLocalAdapter(airuntime.ProviderBeeLlama, Endpoint(server.URL), 50*time.Millisecond)
 	if err != nil {
 		t.Fatalf("adapter: %v", err)
 	}
@@ -197,13 +197,13 @@ func TestLocalAdapterConstruction(t *testing.T) {
 }
 
 func TestNewLocalStack(t *testing.T) {
-	// The full stack: all four tiers, one adapter each, plus the prober.
+	// The full stack: all three tiers, one adapter each, plus the prober.
 	adapters, prober, err := NewLocalStack(DefaultEndpoints(), DefaultAdapterTimeout)
 	if err != nil {
 		t.Fatalf("local stack: %v", err)
 	}
-	if len(adapters) != 4 {
-		t.Fatalf("the stack must carry exactly four adapters (the closed set), got %d", len(adapters))
+	if len(adapters) != 3 {
+		t.Fatalf("the stack must carry exactly three adapters (the closed set), got %d", len(adapters))
 	}
 	for _, p := range airuntime.AllProviders() {
 		if adapters[p] == nil {

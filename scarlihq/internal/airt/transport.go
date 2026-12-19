@@ -22,7 +22,8 @@ import (
 
 // MaxAdapterTimeout is the upper bound of a per-attempt adapter timeout
 // (the SCARLIHQ_AIRUNTIME_CHAT_TIMEOUT operator surface). The 30s default
-// is the stack's own routing precedent (ai/smg timeout_ms: 30000); an
+// is the stack's own routing precedent (the removed SMG router's
+// timeout_ms: 30000); an
 // operator may widen it for big local generations — never unboundedly:
 // the per-attempt cap and the end-to-end budget (ChatBudget) stay named,
 // bounded numbers.
@@ -115,7 +116,7 @@ func newLocalClient(timeout time.Duration, allowedHosts map[string]struct{}, tru
 // newLocalTransport builds the dial-guarded, proxy-free transport with
 // the production resolver and dialer. The local stack is plain HTTP/1.1
 // on loopback or service names — no HTTP/2 negotiation, a small bounded
-// connection pool (the closed set is four tiers; idle connections to
+// connection pool (the closed set is three tiers; idle connections to
 // dead tiers must not linger).
 func newLocalTransport(allowedHosts map[string]struct{}, trustedCIDRs []*net.IPNet) *http.Transport {
 	dialer := &net.Dialer{
@@ -477,7 +478,7 @@ func endpointHostSet(e Endpoint) map[string]struct{} {
 }
 
 // endpointHostsOf extracts every host of an endpoint set — the
-// allowed-dial set of the prober (all four tiers of the closed stack).
+// allowed-dial set of the prober (all three tiers of the closed stack).
 func endpointHostsOf(endpoints map[airuntime.Provider]Endpoint) map[string]struct{} {
 	hosts := map[string]struct{}{}
 	for _, e := range endpoints {

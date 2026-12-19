@@ -265,7 +265,7 @@ func placeholderScan(p *ExpertPackManifest) []string {
 //   - schema_version must be exactly "scarlix.artifact/v1".
 //   - artifact_type must be "sglang_expert_pack" (the closed set).
 //   - backend_id must be "sglang" — the cross-engine refusal (this
-//     release's must-not-do, ENFORCED: a pack for vllm/beellama/ollama/
+//     release's must-not-do, ENFORCED: a pack for vllm/beellama/
 //     infer_ssd or any other slug is refused BY NAME).
 //   - artifact_id: required, closed-charset slug (the model-id rules —
 //     join keys are not free text).

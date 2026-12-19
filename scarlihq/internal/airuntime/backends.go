@@ -4,8 +4,8 @@
 //
 // This file separates the CAPABILITY tier from the ADAPTER tier:
 //
-//   - Provider (provider.go) is the closed 4-member enumeration the
-//     transport/adapters consume — sglang/vllm/beellama/ollama, the
+//   - Provider (provider.go) is the closed 3-member enumeration the
+//     transport/adapters consume — sglang/vllm/beellama, the
 //     runtimes that exist TODAY with adapters, probing, failover order,
 //     chat budgets and tests.
 //   - BackendID (here) is the CAPABILITY identity — the administrator-
@@ -46,8 +46,9 @@ import (
 // ---------------------------------------------------------------------------
 
 // BackendID is the capability-tier identity of an inference backend.
-// The set is CLOSED in code: sglang, vllm, beellama, ollama (the four
-// real local-stack runtimes, each aligned 1:1 with a Provider) plus
+// The set is CLOSED in code: sglang, vllm, beellama (the three
+// real local-stack runtimes, each aligned 1:1 with a Provider; ollama
+// was removed in v21.2 and is rejected fail-closed) plus
 // infer_ssd (roadmap §7.2's declared-future backend — capability row
 // only, no adapter, refused by the runtime-presence join in every
 // v19.7.2 plan; v19.8.0 completes §7.3's eleven steps for it).
@@ -61,8 +62,6 @@ const (
 	BackendVLLM BackendID = "vllm"
 	// BackendBeeLlama — Tier 3 CPU backend (llama.cpp).
 	BackendBeeLlama BackendID = "beellama"
-	// BackendOllama — Tier 4 CPU backend (starter fallback).
-	BackendOllama BackendID = "ollama"
 	// BackendInferSSD — the SSD-expert backend (roadmap §8, v19.8.0:
 	// Compute Fabric Phase 4). The capability row is closed and
 	// administrator-owned as ever; the v19.8.0 ADAPTER (planning-side:
@@ -84,7 +83,6 @@ func AllBackends() []BackendID {
 		BackendSGLang,
 		BackendVLLM,
 		BackendBeeLlama,
-		BackendOllama,
 		BackendInferSSD,
 	}
 }
@@ -92,7 +90,7 @@ func AllBackends() []BackendID {
 // IsValid reports whether b is part of the closed capability enumeration.
 func (b BackendID) IsValid() bool {
 	switch b {
-	case BackendSGLang, BackendVLLM, BackendBeeLlama, BackendOllama, BackendInferSSD:
+	case BackendSGLang, BackendVLLM, BackendBeeLlama, BackendInferSSD:
 		return true
 	}
 	return false
@@ -119,7 +117,7 @@ func (b BackendID) Validate() error {
 		return fmt.Errorf("airuntime: backend id %q looks like an address (port/path) — backend ids are capability identities, not endpoints", s)
 	}
 	if !b.IsValid() {
-		return fmt.Errorf("airuntime: backend id %q is not in the closed capability enumeration (sglang/vllm/beellama/ollama/infer_ssd)", s)
+		return fmt.Errorf("airuntime: backend id %q is not in the closed capability enumeration (sglang/vllm/beellama/infer_ssd)", s)
 	}
 	return nil
 }
@@ -194,7 +192,7 @@ type BackendCapabilities struct {
 	// weaker typing for the same claim.
 	RequiresGPU bool `json:"requires_gpu"`
 	// AdapterNote — the honest v19.7.2 adapter status ("adapter:
-	// provider-tier" for the four runtimes; the v19.8.0 marker for
+	// provider-tier" for the three runtimes; the v19.8.0 marker for
 	// infer_ssd). Carried in the registry view so an operator reading
 	// GET /api/compute/plan sees the declared-future distinction.
 	AdapterNote string `json:"adapter_note"`
@@ -257,21 +255,6 @@ var backendRegistry = map[BackendID]BackendCapabilities{
 		Experimental:       false,
 		RequiresGPU:        false,
 		AdapterNote:        "adapter: provider-tier (beellama, Tier 3, CPU llama.cpp)",
-	},
-	BackendOllama: {
-		BackendID:          BackendOllama,
-		ModelFormats:       []string{"gguf"},
-		Architectures:      []string{"dense", "moe"},
-		Features:           []string{"chat", "embed"},
-		SupportsMoE:        true,
-		SupportsSSDExperts: false,
-		SupportsExpertPack: false,
-		SupportsMultiGPU:   false,
-		SupportsCPUOffload: true,
-		HealthRequired:     true,
-		Experimental:       false,
-		RequiresGPU:        false,
-		AdapterNote:        "adapter: provider-tier (ollama, Tier 4, CPU fallback)",
 	},
 	BackendInferSSD: {
 		BackendID:          BackendInferSSD,
@@ -372,7 +355,7 @@ func RegistryView() []BackendCapabilities {
 // ---------------------------------------------------------------------------
 
 // BackendForProvider maps the adapter-tier Provider to the capability-tier
-// BackendID. The four real runtimes map 1:1.
+// BackendID. The three real runtimes map 1:1.
 func BackendForProvider(p Provider) (BackendID, error) {
 	if err := p.Validate(); err != nil {
 		return "", err
@@ -384,8 +367,6 @@ func BackendForProvider(p Provider) (BackendID, error) {
 		return BackendVLLM, nil
 	case ProviderBeeLlama:
 		return BackendBeeLlama, nil
-	case ProviderOllama:
-		return BackendOllama, nil
 	}
 	return "", fmt.Errorf("airuntime: provider %q has no backend id", p)
 }
@@ -407,8 +388,6 @@ func ProviderForBackend(b BackendID) (Provider, error) {
 		return ProviderVLLM, nil
 	case BackendBeeLlama:
 		return ProviderBeeLlama, nil
-	case BackendOllama:
-		return ProviderOllama, nil
 	case BackendInferSSD:
 		return "", fmt.Errorf("airuntime: backend %q has no transport provider — the v19.8.0 §8.3 adapter is planning-side (internal/backends/infer_ssd); chat execution flows through the Host Bridge path, not the provider tier", b)
 	}
@@ -417,7 +396,7 @@ func ProviderForBackend(b BackendID) (Provider, error) {
 
 // BackendTier is the capability-tier policy priority (roadmap §7.5's
 // tie-break 1: "highest policy priority"). It mirrors the v19.0.6
-// release-locked failover order for the four runtimes; infer_ssd gets
+// release-locked failover order for the three runtimes; infer_ssd gets
 // the declared-future priority 99 — it is NEVER preferred while its
 // adapter does not exist.
 func BackendTier(b BackendID) (int, error) {
@@ -431,8 +410,6 @@ func BackendTier(b BackendID) (int, error) {
 		return 2, nil
 	case BackendBeeLlama:
 		return 3, nil
-	case BackendOllama:
-		return 4, nil
 	case BackendInferSSD:
 		return 99, nil
 	}

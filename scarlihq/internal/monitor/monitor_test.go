@@ -72,8 +72,8 @@ func TestSnapshot_GpusNeverNil(t *testing.T) {
 }
 
 // TestSnapshot_RuntimesNeverNil — Snapshot.Runtimes is never nil.
-// inventory.CollectRuntimes() always returns 5 entries (sglang/vllm/beellama/
-// ollama/litellm) on any host, but Snapshot() defensively re-checks.
+// inventory.CollectRuntimes() always returns 3 entries (sglang/vllm/beellama)
+// on any host, but Snapshot() defensively re-checks.
 func TestSnapshot_RuntimesNeverNil(t *testing.T) {
 	m := New("19.1.4")
 	snap := m.Snapshot()

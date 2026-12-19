@@ -95,10 +95,10 @@ func TestRuntimeRegistry_LoadFromInventory(t *testing.T) {
 	if err := r.LoadFromInventory(); err != nil {
 		t.Fatalf("LoadFromInventory failed: %v", err)
 	}
-	// Should have at least the 5 known runtimes (sglang, vllm, beellama, ollama, litellm)
-	// Note: in sandbox without Docker, CollectRuntimes returns all 5 with Running=false
-	if r.Count() < 5 {
-		t.Errorf("expected at least 5 runtimes from inventory, got %d", r.Count())
+	// Should have at least the 3 known runtimes (sglang, vllm, beellama)
+	// Note: in sandbox without Docker, CollectRuntimes returns all 3 with Running=false
+	if r.Count() < 3 {
+		t.Errorf("expected at least 3 runtimes from inventory, got %d", r.Count())
 	}
 }
 

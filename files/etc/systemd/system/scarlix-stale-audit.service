@@ -14,6 +14,13 @@ Type=oneshot
 # (loopback-only, --noproxy '*') for the advisory triage saved next to it.
 # Exit 1 (findings) is EXPECTED hygiene output — the unit stays "successful"
 # so a timer failure means the AUDIT ITSELF broke, not that debt was found.
+# v21.2: the AI triage goes through the opt-in ScarliHQ gateway and needs
+# a per-profile key. Provision it (operator act — the key is never
+# generated or defaulted) in /etc/scarlix/stale-audit.env, root:root 600:
+#   SCARLIX_STALE_AUDIT_GATEWAY_KEY=<per-profile gateway key>
+# The leading '-' makes the file optional: without it the audit still
+# runs and the triage is skipped with a warning.
+EnvironmentFile=-/etc/scarlix/stale-audit.env
 ExecStart=/bin/sh -c 'exec /usr/local/bin/scarlix-stale-audit.sh --ai-summary || [ $? -eq 1 ]'
 # The report lands in /var/log/scarlix/stale-audit/ (created by the script).
 # Hardening: no new privileges, the report dir only.

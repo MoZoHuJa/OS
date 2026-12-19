@@ -40,7 +40,7 @@ func (errs ValidationErrors) HasErrors() bool {
 // runtime advertised by inventory is accepted here. A runtime must not be
 // added here until the inventory/runtime adapter can actually represent it.
 var supportedRuntimes = map[string]bool{
-	"sglang": true, "vllm": true, "beellama": true, "ollama": true, "litellm": true,
+	"sglang": true, "vllm": true, "beellama": true,
 }
 
 // IsSupportedRuntime reports whether a runtime ID is currently accepted by
@@ -146,7 +146,7 @@ func (c *ResourceContract) Validate() ValidationErrors {
 	// 5. Runtime validation — check preferred runtimes against known set
 	for _, r := range c.Runtime.Preferred {
 		if !IsSupportedRuntime(r) {
-			errs = append(errs, ValidationError{Field: "runtime.preferred", Message: fmt.Sprintf("unsupported runtime %q (known: sglang, vllm, beellama, ollama, litellm)", r)})
+			errs = append(errs, ValidationError{Field: "runtime.preferred", Message: fmt.Sprintf("unsupported runtime %q (known: sglang, vllm, beellama; ollama/litellm removed in v21.2)", r)})
 		}
 	}
 

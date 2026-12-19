@@ -5,6 +5,7 @@ package compat
 import (
 	"fmt"
 
+	"github.com/MoZoHuJa/OS/scarlihq/internal/contract"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 )
 
@@ -39,6 +40,12 @@ func BuildMatrix(gpus []inventory.GPU, runtimes []inventory.Runtime, models []in
 func Check(gpu inventory.GPU, rt inventory.Runtime, mdl inventory.Model) Compatibility {
 	c := Compatibility{GPU: gpu, Runtime: rt, Model: mdl}
 
+	// v21.2 C2a: closed runtime set — a stale snapshot carrying a
+	// removed runtime (ollama/litellm/smg) is never compatible.
+	if !contract.IsSupportedRuntime(rt.ID) {
+		c.Reason = fmt.Sprintf("runtime %s is not in the closed supported set (removed in v21.2)", rt.ID)
+		return c
+	}
 	if !runtimeSupportsModelFormat(rt, mdl) {
 		c.Reason = fmt.Sprintf("runtime %s does not support model format %s", rt.ID, mdl.Format)
 		return c
@@ -113,10 +120,8 @@ func runtimeSupportsModelFormat(rt inventory.Runtime, mdl inventory.Model) bool 
 	switch rt.ID {
 	case "sglang", "vllm":
 		return mdl.Format == "safetensors" || mdl.Format == "awq"
-	case "beellama", "ollama":
+	case "beellama":
 		return mdl.Format == "gguf"
-	case "litellm":
-		return true
 	default:
 		return true
 	}

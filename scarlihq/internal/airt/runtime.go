@@ -57,8 +57,8 @@ type Runtime struct {
 
 // NewRuntime constructs the executing runtime. Fail-closed: the
 // registry, the health table and the prober are required (nil rejected
-// by name), the adapter set must cover EXACTLY the closed four-provider
-// stack — all four tiers always present, health gates routing (a missing
+// by name), the adapter set must cover EXACTLY the closed three-provider
+// stack — all three tiers always present, health gates routing (a missing
 // tier would be a silent fail-open hole in failover) — and the chat
 // budget must be a positive duration (the end-to-end request deadline,
 // ChatBudget(perAttempt); KPK-02, v19.6.3).

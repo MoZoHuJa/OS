@@ -38,13 +38,13 @@ func dockerAvailable() bool {
 
 func TestCollectRuntimes_ReturnsNonNilSlice(t *testing.T) {
 	// Even with no Docker, the collector must return a non-nil slice with
-	// all 5 configured runtimes (Running=false, but metadata populated).
+	// all 3 configured runtimes (Running=false, but metadata populated).
 	rts := CollectRuntimes()
 	if rts == nil {
 		t.Fatalf("CollectRuntimes() returned nil — must return non-nil slice")
 	}
-	if len(rts) != 5 {
-		t.Fatalf("expected 5 runtimes (sglang/vllm/beellama/ollama/litellm); got %d", len(rts))
+	if len(rts) != 3 {
+		t.Fatalf("expected 3 runtimes (sglang/vllm/beellama); got %d", len(rts))
 	}
 }
 
@@ -57,14 +57,19 @@ func TestCollectRuntimes_NeverMarshalsAsNull(t *testing.T) {
 	if string(data) == "null" {
 		t.Fatalf("CollectRuntimes() marshaled as null — must be [{...}]")
 	}
-	// All 5 runtime IDs must be present in the JSON.
+	// All 3 runtime IDs must be present in the JSON; the removed
+	// ollama/litellm IDs must be absent (v21.2).
 	j := string(data)
 	for _, want := range []string{
 		`"id":"sglang"`, `"id":"vllm"`, `"id":"beellama"`,
-		`"id":"ollama"`, `"id":"litellm"`,
 	} {
 		if !strings.Contains(j, want) {
 			t.Errorf("CollectRuntimes() JSON missing %s; got: %s", want, j)
+		}
+	}
+	for _, gone := range []string{`"id":"ollama"`, `"id":"litellm"`} {
+		if strings.Contains(j, gone) {
+			t.Errorf("CollectRuntimes() JSON must not carry removed runtime %s; got: %s", gone, j)
 		}
 	}
 }
@@ -116,10 +121,10 @@ func TestCollectRuntimes_StaticMetadataPopulated(t *testing.T) {
 }
 
 func TestCollectRuntimes_CPURuntimesHaveEmptyGPUIDs(t *testing.T) {
-	// beellama, ollama, litellm are CPU-only (GPUIndex=-1) → GPUIDs=[].
+	// beellama is CPU-only (GPUIndex=-1) → GPUIDs=[].
 	rts := CollectRuntimes()
 	for _, r := range rts {
-		if r.ID == "beellama" || r.ID == "ollama" || r.ID == "litellm" {
+		if r.ID == "beellama" {
 			if len(r.GPUIDs) != 0 {
 				t.Errorf("%s.GPUIDs should be empty (CPU-only); got %v", r.ID, r.GPUIDs)
 			}
@@ -141,15 +146,15 @@ func TestCollectRuntimes_RunningFalseWhenNoDocker(t *testing.T) {
 }
 
 func TestCollectRuntimes_RealDocker_Smoke(t *testing.T) {
-	// On a real Docker host, all 5 runtimes should be returned; whether
+	// On a real Docker host, all 3 runtimes should be returned; whether
 	// any are Running depends on the host (don't assert specific values —
 	// just verify the slice is well-formed).
 	if !dockerAvailable() {
 		t.Skip("docker not installed — skipping real-Docker smoke test")
 	}
 	rts := CollectRuntimes()
-	if len(rts) != 5 {
-		t.Fatalf("expected 5 runtimes; got %d", len(rts))
+	if len(rts) != 3 {
+		t.Fatalf("expected 3 runtimes; got %d", len(rts))
 	}
 	// All must marshal cleanly.
 	if _, err := json.Marshal(rts); err != nil {
@@ -301,8 +306,6 @@ func TestImageTag(t *testing.T) {
 	}{
 		{"lmsysorg/sglang:v0.4.9.post6-cu128-b200", "v0.4.9.post6-cu128-b200"},
 		{"vllm/vllm-openai:v0.8.5", "v0.8.5"},
-		{"ollama/ollama:0.5.4", "0.5.4"},
-		{"ghcr.io/berriai/litellm:main-v1.21.7", "main-v1.21.7"},
 		// Digest-pinned (no tag portion before @) → empty.
 		{"ghcr.io/ggml-org/llama.cpp@sha256:6d607629", ""},
 		// No tag at all → empty.
@@ -375,7 +378,7 @@ func TestRuntime_JSONRoundTrip(t *testing.T) {
 
 func TestRuntime_EmptyCapabilitiesMarshalsAsNotNull(t *testing.T) {
 	// Stability contract §5: empty slices must marshal as [], never null.
-	// Beellama/ollama/litellm have non-empty Capabilities, but a future
+	// Beellama has non-empty Capabilities, but a future
 	// runtime with no capabilities declared would have []string{} (or nil).
 	// Verify the contract holds for both.
 	nonNilEmpty := Runtime{ID: "test", Capabilities: []string{}}
