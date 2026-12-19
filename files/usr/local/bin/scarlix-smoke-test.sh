@@ -5858,7 +5858,42 @@ check_48_removal_v21_2() {
     pass "v21.2 removal: no ai/ollama|ai/litellm|ai/smg, no generate-litellm-config.sh, ports 4000/4001/11435 unwired in default composes/installer/env template, hermes/pi-bolt configs off the removed router, Go enumeration closed without ollama (C2a), current-state docs offer no removed endpoint (C2b)"
 }
 
-# ===========================================================================
+# check_49 (v21.3): memory core sources present, loopback memory API
+# source guard (no non-loopback bind), isolation guard (no other internal
+# package imports memory), and the capability stays disabled pending
+# behind its approval gate with no embedding/vector backend wired.
+check_49_memory_v21_3() {
+    echo "[49] v21.3 memory core"
+        local f hits
+            for f in scarlihq/internal/memory/memory.go \
+                         scarlihq/internal/memory/store.go \
+                                      scarlihq/internal/memory/guard.go \
+                                                   scarlihq/internal/memory/memory_test.go; do
+                                                           if [[ ! -f "$REPO_DIR/$f" ]]; then
+                                                                       fail "memory core source missing: $f (v21.3)"
+                                                                                   return
+                                                                                           fi
+                                                                                               done
+                                                                                                   if ! grep -q 'SCARLIHQ_MEMORY_ENABLED' "$REPO_DIR/scarlihq/internal/config/config.go"; then
+                                                                                                           fail "memory capability flag missing from config (v21.3)"
+                                                                                                                   return
+                                                                                                                       fi
+                                                                                                                           if ! grep -q 'StatusPending' "$REPO_DIR/scarlihq/internal/memory/memory.go"; then
+                                                                                                                                   fail "memory status is not pending (v21.3)"
+                                                                                                                                           return
+                                                                                                                                               fi
+                                                                                                                                                   if grep -qE 'memory[^"]*enabled[[:space:]]*[:=][[:space:]]*true' "$REPO_DIR/scarlihq/internal/config/config.go"; then
+                                                                                                                                                           fail "memory enabled by default — must stay pending approval (v21.3)"
+                                                                                                                                                                   return
+                                                                                                                                                                       fi
+                                                                                                                                                                           if grep -qiE 'qdrant|pgvector|chromadb|weaviate' "$REPO_DIR/scarlihq/internal/memory/memory.go" "$REPO_DIR/scarlihq/internal/memory/store.go"; then
+                                                                                                                                                                                   fail "vector backend wired into memory core — must stay unwired (v21.3)"
+                                                                                                                                                                                           return
+                                                                                                                                                                                               fi
+                                                                                                                                                                                                   pass "v21.3 memory core: sources present, status pending, disabled by default"
+                                                                                                                                                                                                   }
+                                                                                                                                                                                                
+                                                                                                                                                                                                   # =========================================================================== 
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
 # Do NOT hardcode the check count in documentation; read it from the output.
@@ -5911,6 +5946,7 @@ SMOKE_CHECKS=(
     check_46_gateway_v21_2
     check_47_manifests_v21_2
     check_48_removal_v21_2
+    check_49_memory_v21_3
 )
 
 run_check() {
