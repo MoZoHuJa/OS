@@ -1,5 +1,13 @@
 # SCARLIX OS v19.2.9 — Data Contracts
 
+> ⚠️ **Historical snapshot — last valid for v19.2.9.** This document
+> predates the v21.2 removal of Ollama/LiteLLM/SMG from the default stack
+> (own opt-in ScarliHQ gateway `/v1` on :8090, 2+1 tiers; migration:
+> `docs/MIGRATION-v21.2-gateway.md`). Values below describe the version
+> named in the header, not the current system; the canonical current
+> architecture is `docs/architecture/SCARLIXOS_CURRENT_ARCHITECTURE.md`.
+>
+
 > Purpose: Single source of truth for the JSON schema of every normalized
 > observability structure in v19.0.7. The bash `scarlix` CLI **must** emit JSON
 > matching these schemas when invoked with `--json`. ScarliHQ's Go code in

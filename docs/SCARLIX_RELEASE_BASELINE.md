@@ -1,5 +1,13 @@
 # SCARLIX OS v19.2.9 — Release Baseline
 
+> ⚠️ **Historical snapshot — last valid for v19.2.9 (frozen v19.0.6 baseline).** This document
+> predates the v21.2 removal of Ollama/LiteLLM/SMG from the default stack
+> (own opt-in ScarliHQ gateway `/v1` on :8090, 2+1 tiers; migration:
+> `docs/MIGRATION-v21.2-gateway.md`). Values below describe the version
+> named in the header, not the current system; the canonical current
+> architecture is `docs/architecture/SCARLIXOS_CURRENT_ARCHITECTURE.md`.
+>
+
 > Purpose: The FROZEN baseline for v19.0.6. Documents what is locked (image tags + version contracts), the 14-item regression matrix, and the explicit "do NOT change in v19.0.x" preserve list. Any change to these requires a version bump and explicit decision.
 
 ## 1. What is locked — image tags that MUST NOT change in v19.0.x

@@ -1,8 +1,10 @@
-# ScarLiX OS — Universal AI Runtime Contract (v19.6.8)
+# ScarLiX OS — Universal AI Runtime Contract (v19.6.8, amended v21.2)
 
 > **Status:** CANONICAL — the provider set, transport boundary, failover
 > and budget contract of the Universal AI Runtime, as implemented in
-> v19.6.8. Source of truth: `scarlihq/internal/{airuntime,airt}` +
+> v19.6.8 and amended in v21.2 (Ollama removed from the closed provider
+> set; the own ScarliHQ gateway `/v1` on :8090 replaced LiteLLM/SMG for
+> external clients — migration: `docs/MIGRATION-v21.2-gateway.md`). Source of truth: `scarlihq/internal/{airuntime,airt}` +
 > `internal/api/airuntime.go` + `internal/api/aipropose.go`. Engineering
 > history: `docs/AI_RUNTIME_CF1/CF2/CF3_DESIGN.md` (living per-phase
 > docs).
@@ -11,20 +13,22 @@
 
 ## 1. Provider set (CLOSED)
 
-Four providers, deliberately closed (`airuntime.Provider`):
+Three providers, deliberately closed (`airuntime.Provider`):
 
 | ID | Engine | Placement | Role |
 |---|---|---|---|
 | `sglang` | SGLang | GPU 0 | Primary inference runtime (Qwen3-14B-AWQ, 32K ctx, `mem-fraction-static` ≈ 0.80, chunked prefill) |
 | `vllm` | vLLM | GPU 1 | Experimental |
 | `beellama` | BeeLlama / llama.cpp | CPU | CPU path |
-| `ollama` | Ollama | CPU | CPU fallback |
 
 Adding a backend is a deliberate multi-surface change (identity, closed
 list + validation, capability metadata, health probing, adapter
 construction, failover policy, budgets, API schemas, MCP contracts,
 config validation, tests, docs, threat model) — never "just a constant".
-The roadmap's InferSSD (v19.8.0) will follow exactly this list.
+InferSSD is the experimental T3 backend in the gateway registry only —
+production routing refuses it; it is not a fourth provider here. A
+configuration naming a removed provider (`ollama`) is rejected by name,
+fail-closed.
 
 ## 2. Transport boundary (`internal/airt`)
 
@@ -53,7 +57,7 @@ local-only at three layers:
 ## 3. Failover + budgets
 
 - **One end-to-end budget:** `airt.ChatBudget` = per-attempt × the closed
-  four-tier set; sequential attempts SHARE it
+  three-tier set; sequential attempts SHARE it
   (`SCARLIHQ_AIRUNTIME_CHAT_TIMEOUT`, operator-tunable within the named
   300s bound, validated fail-closed). Expiry is the DELIBERATE 504
   (`ErrBudgetExpired`), never a generic 502 masquerade; the write path
@@ -100,7 +104,8 @@ surfaces are admin-gated (v19.6.7 identity model).
 
 The runtime's future (per
 [`docs/roadmaps/SCARLIXOS_UNIFIED_COMPUTE_FABRIC_IMPLEMENTATION_ROADMAP.md`](../roadmaps/SCARLIXOS_UNIFIED_COMPUTE_FABRIC_IMPLEMENTATION_ROADMAP.md)):
-backend capability contracts (v19.7.2), InferSSD as a fifth backend behind
-a tested profile (v19.8.0), SGLang Expert Pack as a SGLang
-artifact/capability mode — never a sixth provider. The transport stays
+backend capability contracts (v19.7.2), InferSSD as an experimental
+backend behind a tested profile (v19.8.0; gateway T3, refused in
+production routing), SGLang Expert Pack as a SGLang
+artifact/capability mode — never another provider. The transport stays
 network-free in `airuntime`; all I/O stays in `airt` adapters.

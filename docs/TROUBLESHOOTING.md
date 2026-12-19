@@ -2,6 +2,9 @@
 
 > v19.0.3: Rewritten from v12 Ubuntu edition. v12 used apt purge/apt install —
 > on EndeavourOS (Arch) the package manager is pacman. Commands now match v19.
+> v21.2: Ollama/LiteLLM/SMG removed; inference troubleshooting targets the
+> opt-in ScarliHQ gateway `/v1` on :8090 and the 2+1 tiers (T1 :30000/:8089,
+> T2 :11438) — migration: `docs/MIGRATION-v21.2-gateway.md`.
 
 ## Common Issues
 
@@ -31,19 +34,23 @@ cat /proc/driver/nvidia/version | head -1
 docker compose -f /opt/scarlix/ai/sglang/docker-compose.yml up -d
 ```
 
-### LiteLLM Connection Refused
+### Gateway Connection Refused
 
-**Problem:** LiteLLM can't reach SGLang/Ollama
+**Problem:** the ScarliHQ gateway (`/v1` on :8090, opt-in) does not answer
+or cannot reach a tier. Ollama/LiteLLM/SMG were removed in v21.2 — the old
+:4000/:4001/:11435 endpoints no longer exist (migration:
+`docs/MIGRATION-v21.2-gateway.md`).
 ```bash
-# Check logs
-docker logs litellm
+# Gateway is opt-in: SCARLIHQ_GATEWAY_ENABLED=true + a scarlix.gateway/v1
+# config; disabled, /v1/* does not exist (404). Check ScarliHQ logs:
+docker logs scarlihq
 
-# Verify config
-cat /opt/scarlix/ai/litellm/config.yaml
+# List served models (per-profile key, verified manifests only):
+curl -H "Authorization: Bearer <per-profile key>" http://127.0.0.1:8090/v1/models
 
-# Test direct connection
-curl http://localhost:30000/v1/models  # SGLang
-curl http://localhost:11435/api/tags   # Ollama
+# Test the tiers directly
+curl http://127.0.0.1:30000/v1/models  # T1 SGLang
+curl http://127.0.0.1:11438/v1/models  # T2 BeeLlama
 ```
 
 ### Buzz Relay Crash
@@ -78,8 +85,8 @@ curl http://localhost:7999/health
 # Check logs
 docker logs hermes
 
-# Verify LiteLLM is reachable from Hermes
-docker exec hermes curl http://litellm:4000/health
+# Verify the gateway is reachable from Hermes (per-profile key required)
+docker exec hermes curl -H "Authorization: Bearer $SCARLIHQ_PROFILE_TOKEN" http://scarlihq:8090/v1/models
 
 # Check Telegram token
 docker exec hermes env | grep TELEGRAM
@@ -122,9 +129,9 @@ nvidia-smi
 nvidia-smi
 
 # Stop other GPU 1 processes
-docker stop ollama-agent  # temporarily
+docker stop vllm  # temporarily (GPU 1 T1 profile, if running)
 docker restart whisper-sk
-docker start ollama-agent
+docker start vllm
 ```
 
 ### Docker Network Issues
