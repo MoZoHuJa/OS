@@ -23,10 +23,7 @@ stále otvorená položka (§3).
 |--------|---------|----------------------|----------|
 | ScarliHQ (control plane) | `scarlihq/docker-compose.yml` | `scarlihq:v${SCARLIX_VERSION}` (BUILD) | lokálny build z `scarlihq/Dockerfile` (golang:1.23-alpine → alpine:3.20) |
 | SGLang (Tier-1, GPU 0) | `ai/sglang/docker-compose.yml` | `lmsysorg/sglang:v0.4.9.post6-cu128-b200` | tag-pin; Blackwell sm_120 (flashinfer disabled) |
-| SMG router | `ai/smg/docker-compose.yml` | `ghcr.io/lightseekorg/smg:v1.4.1.post1-sglang-v0.5.10` | tag-pin |
-| Ollama (Tier-4 fallback) | `ai/ollama/docker-compose.yml` | `ollama/ollama:0.40.7@sha256:2e6cc92ffa43b4b1a2e70e315407e00ac97ec125afc71277d73c7efe01c4f31b` | digest-pin (2026-10-21 remediation) |
 | llama.cpp / BeeLlama (Tier-3) | `ai/llamacpp/docker-compose.yml` | `ghcr.io/ggml-org/llama.cpp@sha256:6d607629e3dd5e85f45c43d1494648126cb3f93f2122c9cd53f43242c94cde14` | digest-pin |
-| LiteLLM | `ai/litellm/docker-compose.yml` | `ghcr.io/berriai/litellm:main-v1.23.9` | tag-pin |
 | Hermes agent | `agents/hermes/docker-compose.yml` | `nousresearch/hermes-agent:v0.22.2@sha256:36099926da316742423544e055d4734777105ffe6341873af5459b957d0c2919` | digest-pin |
 | CrowdSec | `security/crowdsec/docker-compose.yml` | `crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a` | digest-pin (2026-10-21 remediation) |
 | Headscale | `network/headscale/docker-compose.yml` | `headscale/headscale:0.26.0@sha256:7e6439473c299cde05ff9215fe4e2ae9d83361504876fac0eb8e10f55128838d` | digest-pin (2026-10-21 remediation) |
