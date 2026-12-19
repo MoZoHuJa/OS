@@ -77,6 +77,55 @@ type Manifest struct {
 		ExpertPath        string `yaml:"expert_path" json:"expert_path"`
 		PreferredDeviceID string `yaml:"preferred_device_id" json:"preferred_device_id"`
 	} `yaml:"storage" json:"storage"`
+	// v21.2 slice B (roadmap §3.2): provenance + per-file inventory +
+	// resource requirements. Additive within scarlix.model/v2 — the
+	// gateway manifest shape (source/revision/sha256/license) unifies
+	// INTO this schema instead of a parallel one. The fields are
+	// shape-validated when present; ProductionReasons requires them
+	// for a model to be served as production (manifest_status "none"
+	// for production models ends at the gateway gate).
+	Source struct {
+		// Kind — "huggingface" (Repo set) or "url" (URL set).
+		Kind string `yaml:"kind" json:"kind,omitempty"`
+		Repo string `yaml:"repo" json:"repo,omitempty"`
+		URL  string `yaml:"url" json:"url,omitempty"`
+	} `yaml:"source" json:"source,omitempty"`
+	// License — SPDX-ish identifier from the model card (e.g.
+	// "Apache-2.0"). Required for production; never guessed.
+	License string `yaml:"license" json:"license,omitempty"`
+	// Files — the per-file inventory under storage.model_path (a
+	// directory): relative path, exact size, SHA-256. Verification
+	// hashes each file (streaming) and reports per-file status;
+	// when Files is declared it supersedes the whole-directory
+	// checkpoint digest (no double read of tens of GB).
+	Files []ManifestFile `yaml:"files" json:"files,omitempty"`
+	// Resources — declared serving footprint. At least one of
+	// VRAM/RAM must be known for production (admission/planner
+	// inputs, not guesses).
+	Resources struct {
+		VRAMBytes uint64 `yaml:"vram_bytes" json:"vram_bytes,omitempty"`
+		RAMBytes  uint64 `yaml:"ram_bytes" json:"ram_bytes,omitempty"`
+	} `yaml:"resources" json:"resources,omitempty"`
+}
+
+// ManifestFile is one declared weight/config file of a model.
+type ManifestFile struct {
+	Path      string `yaml:"path" json:"path"`
+	SizeBytes int64  `yaml:"size_bytes" json:"size_bytes"`
+	SHA256    string `yaml:"sha256" json:"declared_sha256"`
+}
+
+// SourceString renders the provenance in the gateway's inline shape
+// ("hf:<repo>" or the URL), for cross-checking a gateway config
+// declaration against the manifest it references.
+func (m *Manifest) SourceString() string {
+	switch m.Source.Kind {
+	case "huggingface":
+		return "hf:" + m.Source.Repo
+	case "url":
+		return m.Source.URL
+	}
+	return ""
 }
 
 // hex64Re matches exactly 64 lowercase-or-uppercase hex chars (a SHA-256
@@ -287,6 +336,50 @@ func ValidateManifest(m *Manifest) []string {
 		}
 		seen[b] = true
 	}
+	// v21.2 slice B shape validation: provenance/inventory fields are
+	// optional for schema validity (metadata-only manifests exist),
+	// but when declared they must be well-formed — a half-declared
+	// source or a path-escaping file entry is invalid, never ignored.
+	switch m.Source.Kind {
+	case "":
+		if m.Source.Repo != "" || m.Source.URL != "" {
+			add("source.repo/source.url declared without source.kind (huggingface|url)")
+		}
+	case "huggingface":
+		if strings.TrimSpace(m.Source.Repo) == "" || strings.Contains(m.Source.Repo, " ") {
+			add("source.kind huggingface requires source.repo (owner/name, no spaces)")
+		}
+		if m.Source.URL != "" {
+			add("source.url must be empty when source.kind is huggingface")
+		}
+	case "url":
+		if !strings.HasPrefix(m.Source.URL, "https://") {
+			add("source.kind url requires an https:// source.url (plain-http weight provenance is refused)")
+		}
+		if m.Source.Repo != "" {
+			add("source.repo must be empty when source.kind is url")
+		}
+	default:
+		add("source.kind %q is not one of huggingface|url", m.Source.Kind)
+	}
+	seenFiles := map[string]bool{}
+	for _, f := range m.Files {
+		clean := filepath.Clean(f.Path)
+		if f.Path == "" || filepath.IsAbs(f.Path) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || strings.Contains(f.Path, "\\") {
+			add("files entry path %q must be a relative path inside storage.model_path (no absolute, no .. escape)", f.Path)
+			continue
+		}
+		if seenFiles[clean] {
+			add("files entry path %q is duplicated", f.Path)
+		}
+		seenFiles[clean] = true
+		if f.SizeBytes <= 0 {
+			add("files entry %q size_bytes must be > 0 (exact declared size; verification checks it before hashing)", f.Path)
+		}
+		if !hex64Re.MatchString(f.SHA256) {
+			add("files entry %q sha256 is not a 64-hex-char SHA-256 fingerprint", f.Path)
+		}
+	}
 	if m.Artifacts.ExpertPack.Enabled {
 		ep := m.Artifacts.ExpertPack
 		if !hex64Re.MatchString(ep.SHA256) {
@@ -298,6 +391,37 @@ func ValidateManifest(m *Manifest) []string {
 		if strings.TrimSpace(ep.Version) == "" {
 			add("artifacts.expert_pack.version is required when the pack is enabled")
 		}
+	}
+	return reasons
+}
+
+// ProductionReasons returns why a manifest may NOT back a production
+// (gateway-served) model — empty means production-eligible. This is
+// the roadmap §3.2 gate: source, revision, per-file hashes, licence,
+// size and VRAM/RAM requirements are all declared, or the model is
+// not production. Schema validity alone (ValidateManifest) is NOT
+// enough; byte verification (VerifyManifestArtifacts + a recorded,
+// fingerprint-bound store entry) is the second half, checked by
+// ProductionManifestGate.
+func ProductionReasons(m *Manifest) []string {
+	reasons := ValidateManifest(m)
+	add := func(format string, args ...interface{}) {
+		reasons = append(reasons, fmt.Sprintf(format, args...))
+	}
+	if m.Source.Kind == "" {
+		add("source is required for production (huggingface repo or https url — weights of unknown origin are not served)")
+	}
+	if strings.TrimSpace(m.License) == "" {
+		add("license is required for production (from the model card; never guessed)")
+	}
+	if len(m.Files) == 0 {
+		add("files[] inventory is required for production (per-file path/size/sha256 — a single declared checkpoint digest is not a verifiable inventory)")
+	}
+	if m.Resources.VRAMBytes == 0 && m.Resources.RAMBytes == 0 {
+		add("resources.vram_bytes or resources.ram_bytes is required for production (declared serving footprint)")
+	}
+	if strings.TrimSpace(m.Storage.ModelPath) == "" {
+		add("storage.model_path is required for production (where the verified files live)")
 	}
 	return reasons
 }

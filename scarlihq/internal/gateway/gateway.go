@@ -43,6 +43,7 @@ import (
 
 	"github.com/MoZoHuJa/OS/scarlihq/internal/airt"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/profiles"
 )
 
@@ -69,10 +70,12 @@ type Tier struct {
 	Experimental bool `json:"experimental,omitempty"`
 }
 
-// ModelManifest is the minimal verified-manifest shape a production
-// model must declare (full manifest lifecycle is a later v21.2 slice;
-// the shape is fixed now so configs do not churn): where the weights
-// came from, at which revision, with which hash and licence.
+// ModelManifest is the inline declaration a gateway config MAY carry
+// as a cross-check against the models.d manifest the model references
+// by manifest_id (v21.2 slice B): where the weights came from, at
+// which revision, with which hash and licence. The manifest in
+// models.d is the authority; a disagreeing inline declaration
+// refuses routing.
 type ModelManifest struct {
 	Source   string `json:"source"`
 	Revision string `json:"revision"`
@@ -85,13 +88,23 @@ type ModelManifest struct {
 // lesson: alias != backend id). FallbackTier/FallbackModel declare
 // the health failover target (production tiers only).
 type Model struct {
-	ID            string         `json:"id"`
-	Kind          string         `json:"kind,omitempty"` // chat (default) | embedding
-	Tier          string         `json:"tier"`
-	BackendModel  string         `json:"backend_model"`
-	FallbackTier  string         `json:"fallback_tier,omitempty"`
-	FallbackModel string         `json:"fallback_model,omitempty"`
-	Manifest      *ModelManifest `json:"manifest,omitempty"`
+	ID            string `json:"id"`
+	Kind          string `json:"kind,omitempty"` // chat (default) | embedding
+	Tier          string `json:"tier"`
+	BackendModel  string `json:"backend_model"`
+	FallbackTier  string `json:"fallback_tier,omitempty"`
+	FallbackModel string `json:"fallback_model,omitempty"`
+	// ManifestID references the models.d manifest (scarlix.model/v2)
+	// backing this model. Required for production tiers: routing
+	// requires a recorded, fingerprint-bound byte verification of a
+	// production-eligible manifest (modelmeta gate) — a declared
+	// shape alone no longer routes.
+	ManifestID string `json:"manifest_id,omitempty"`
+	// FallbackManifestID references the fallback weights' manifest
+	// (different bytes, different manifest). Required with a
+	// fallback; an unverified fallback is dropped from the plan.
+	FallbackManifestID string         `json:"fallback_manifest_id,omitempty"`
+	Manifest           *ModelManifest `json:"manifest,omitempty"`
 }
 
 // Config is the on-disk gateway configuration (JSON, strict fields).
@@ -183,15 +196,21 @@ func (c *Config) Validate() error {
 			}
 		}
 		if m.Tier != Tier3 {
-			// A production model without a verified-manifest shape
-			// does not route (roadmap §3.2: manifest_status "none"
-			// ends). Hash verification of the weights themselves is
-			// the manifest slice; the declaration is required now.
-			if m.Manifest == nil {
-				return fmt.Errorf("gateway: production model %s requires a manifest (source, revision, sha256, license)", m.ID)
+			// A production model must reference a models.d manifest
+			// (roadmap §3.2: manifest_status "none" for production
+			// models ends). Whether that manifest is production-
+			// eligible AND byte-verified is the runtime gate
+			// (Deps.ManifestGate) — config validity is the reference.
+			if m.ManifestID == "" {
+				return fmt.Errorf("gateway: production model %s requires manifest_id (a models.d manifest; inline declaration alone does not route)", m.ID)
 			}
-			if err := m.Manifest.validate(); err != nil {
-				return fmt.Errorf("gateway: model %s manifest: %v", m.ID, err)
+			if m.FallbackTier != "" && m.FallbackManifestID == "" {
+				return fmt.Errorf("gateway: model %s declares a fallback without fallback_manifest_id (fallback weights need their own verified manifest)", m.ID)
+			}
+			if m.Manifest != nil {
+				if err := m.Manifest.validate(); err != nil {
+					return fmt.Errorf("gateway: model %s manifest: %v", m.ID, err)
+				}
 			}
 		} else if m.Manifest != nil {
 			if err := m.Manifest.validate(); err != nil {
@@ -266,6 +285,12 @@ type Deps struct {
 	// fallback exists. Zero = 30s.
 	HealthCooldown time.Duration
 	Now            func() time.Time
+	// ManifestGate answers the production-manifest gate for a
+	// manifest_id (modelmeta.ProductionManifestGate in production:
+	// production-eligible manifest + recorded, fingerprint-bound
+	// byte verification). Nil = nothing is verified (fail-closed:
+	// production models are neither offered nor routed).
+	ManifestGate func(manifestID string) modelmeta.GateResult
 }
 
 // Handler serves the OpenAI-compatible surface.
@@ -411,6 +436,42 @@ func (h *Handler) audit(rec AuditRecord, start time.Time) {
 		rec.Profile, rec.Endpoint, rec.Model, rec.Tier, rec.Decision, rec.Outcome, rec.Status, rec.Tokens, rec.Stream, rec.LatencyMS)
 }
 
+// --- manifest gate (v21.2 slice B) --------------------------------------
+
+// manifestGate evaluates one attempt's manifest: the models.d gate
+// (production-eligible + recorded byte verification), the tier
+// engine declared in the manifest's supported_backends, and — for
+// the primary — the optional inline declaration cross-check. Any
+// failure is a named refusal; there is no declared-but-unverified
+// production route.
+func (h *Handler) manifestGate(m Model, tierName, manifestID string, primary bool) (bool, string) {
+	if h.deps.ManifestGate == nil {
+		return false, "no manifest gate wired — production models fail closed until models.d verification is available"
+	}
+	g := h.deps.ManifestGate(manifestID)
+	if !g.Verified() {
+		return false, fmt.Sprintf("manifest %q status %s: %s", manifestID, g.Status, g.Reason)
+	}
+	engine := h.cfg.Tiers[tierName].Engine
+	engineOK := false
+	for _, b := range g.SupportedBackends {
+		if b == engine {
+			engineOK = true
+		}
+	}
+	if !engineOK {
+		return false, fmt.Sprintf("manifest %q does not declare engine %q in supported_backends %v (engine profiles are declared, never assumed)", manifestID, engine, g.SupportedBackends)
+	}
+	if primary && m.Manifest != nil {
+		decl := m.Manifest
+		if decl.Source != g.Source || decl.Revision != g.Revision ||
+			decl.License != g.License || !strings.EqualFold(decl.SHA256, g.CheckpointSHA256) {
+			return false, fmt.Sprintf("inline manifest declaration disagrees with models.d manifest %q (source/revision/license/sha256) — the manifest is the authority, fix the gateway config", manifestID)
+		}
+	}
+	return true, ""
+}
+
 // --- /v1/models ---------------------------------------------------------
 
 func (h *Handler) modelsList(w http.ResponseWriter, r *http.Request) {
@@ -430,6 +491,9 @@ func (h *Handler) modelsList(w http.ResponseWriter, r *http.Request) {
 		if m.Tier == Tier3 {
 			continue // experimental models are not offered to clients
 		}
+		if ok, _ := h.manifestGate(m, m.Tier, m.ManifestID, true); !ok {
+			continue // unverified production models are not offered
+		}
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -438,7 +502,7 @@ func (h *Handler) modelsList(w http.ResponseWriter, r *http.Request) {
 		m := h.models[id]
 		data = append(data, map[string]interface{}{
 			"id": id, "object": "model", "created": 0, "owned_by": "scarlix",
-			"scarlix_tier": m.Tier,
+			"scarlix_tier": m.Tier, "scarlix_manifest_status": "verified",
 		})
 	}
 	rec.Decision, rec.Outcome, rec.Status = "primary", "ok", http.StatusOK
@@ -482,6 +546,12 @@ func (h *Handler) markTier(tier string, healthy bool) {
 func (h *Handler) planAttempts(m Model) []attempt {
 	primary := attempt{tier: m.Tier, backendModel: m.BackendModel, decision: "primary"}
 	if m.FallbackTier == "" {
+		return []attempt{primary}
+	}
+	if ok, _ := h.manifestGate(m, m.FallbackTier, m.FallbackManifestID, false); !ok {
+		// Unverified fallback weights never receive traffic; the
+		// primary stands alone rather than failing over to bytes
+		// nobody verified.
 		return []attempt{primary}
 	}
 	fallback := attempt{tier: m.FallbackTier, backendModel: m.FallbackModel, decision: "failover"}
@@ -547,6 +617,13 @@ func (h *Handler) serve(kind string) http.HandlerFunc {
 			rec.Decision, rec.Outcome, rec.Status = "refused", "experimental_tier_disabled", http.StatusServiceUnavailable
 			writeOpenAIError(w, http.StatusServiceUnavailable, "invalid_request_error", "experimental_tier_disabled",
 				"model routes to the experimental InferSSD tier (t3), which production routing refuses")
+			return
+		}
+		if ok, reason := h.manifestGate(model, model.Tier, model.ManifestID, true); !ok {
+			rec.Tier = model.Tier
+			rec.Decision, rec.Outcome, rec.Status = "refused", "model_manifest_unverified", http.StatusServiceUnavailable
+			writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "model_manifest_unverified",
+				fmt.Sprintf("model %q is not backed by a verified production manifest — %s", modelID, reason))
 			return
 		}
 		var stream bool

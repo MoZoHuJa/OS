@@ -1,0 +1,84 @@
+# Template: production manifest for the default Tier-1 model
+# (v21.2 slice B, roadmap §3.2). This file is NOT loaded (the loader
+# reads *.manifest.yaml only) and every REPLACE_WITH_* value makes it
+# invalid by design — hashes and revisions are never invented.
+#
+# To make it real, on the host that holds the weights:
+#   1. revision: the HuggingFace commit the weights were downloaded
+#      at (hf download --revision <commit>, or the commit shown on
+#      the model page for the snapshot you fetched).
+#   2. files[]: every file under the model directory with its exact
+#      size and SHA-256:
+#        cd /models/Qwen3-14B-AWQ
+#        find . -type f | sort | while read f; do
+#          printf '%s %s ' "$f" "$(stat -c%s "$f")"; sha256sum "$f"; done
+#   3. checkpoint.sha256: the declared binding fingerprint. With
+#      files[] present, verification hashes the files individually;
+#      keep checkpoint.sha256 as the directory digest from
+#      scarlix-inventory --verify-manifests output history or set it
+#      to the sha256 of the concatenated per-file digests — it must
+#      be a real 64-hex value you computed, and the gateway inline
+#      declaration (if any) must match it.
+#   4. license: from the model card, verbatim SPDX-ish id.
+#   5. resources: measured/declared serving footprint.
+#   6. Copy to /etc/scarlix/models.d/qwen3-14b-awq.manifest.yaml,
+#      run: scarlix-inventory --verify-manifests
+#      Only a "verified" status lets the gateway offer/route the
+#      model (manifest_id: "qwen3-14b-awq" in the gateway config).
+schema_version: "scarlix.model/v2"
+id: "qwen3-14b-awq"
+revision: "REPLACE_WITH_HF_COMMIT"
+
+source:
+  kind: "huggingface"
+  repo: "Qwen/Qwen3-14B-AWQ"
+license: "REPLACE_WITH_LICENSE_FROM_MODEL_CARD"
+
+checkpoint:
+  format: "safetensors"
+  quantization: "awq"
+  sha256: "REPLACE_WITH_VERIFIED_CHECKPOINT_HASH"
+
+architecture:
+  kind: "dense"
+  total_parameters: "14B"
+  active_parameters: "14B"
+  expert_count: 0
+  experts_per_token: 0
+  expert_bytes: 0
+  shared_bytes: 0
+
+runtime:
+  context_limit: 32768
+  kv_cache:
+    precision: "runtime-defined"
+    bytes_per_token_estimate: 0
+  supported_backends:
+    - "sglang"
+    - "vllm"
+
+artifacts:
+  expert_pack:
+    enabled: false
+    format: ""
+    version: ""
+    sha256: ""
+    compatible_backend: ""
+
+storage:
+  model_path: "/models/Qwen3-14B-AWQ"
+  expert_path: ""
+  preferred_device_id: ""
+
+# Per-file inventory (path relative to storage.model_path).
+files:
+  - path: "REPLACE_WITH_FILE_NAME.safetensors"
+    size_bytes: 0
+    sha256: "REPLACE_WITH_FILE_SHA256"
+  - path: "config.json"
+    size_bytes: 0
+    sha256: "REPLACE_WITH_FILE_SHA256"
+
+resources:
+  vram_bytes: 0
+  ram_bytes: 0

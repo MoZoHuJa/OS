@@ -65,6 +65,16 @@ type ArtifactDigest struct {
 	Error string `json:"error,omitempty"`
 }
 
+// FileVerification is the record for ONE declared manifest file.
+type FileVerification struct {
+	Path           string `json:"path"`   // declared relative path
+	Status         string `json:"status"` // verified|missing|mismatch|error
+	SizeBytes      int64  `json:"size_bytes,omitempty"`
+	DeclaredSHA256 string `json:"declared_sha256"`
+	ComputedSHA256 string `json:"computed_sha256,omitempty"`
+	Error          string `json:"error,omitempty"`
+}
+
 // ArtifactVerification is the full verification record for one model.
 type ArtifactVerification struct {
 	// ModelID — the manifest model identity the record verifies.
@@ -82,6 +92,10 @@ type ArtifactVerification struct {
 	// Checkpoint — the checkpoint artifact record (nil when the manifest
 	// declared no model_path).
 	Checkpoint *ArtifactDigest `json:"checkpoint,omitempty"`
+	// Files — per-file verification records when the manifest declares
+	// a files[] inventory (v21.2 slice B). Status per file:
+	// verified|missing|mismatch|error.
+	Files []FileVerification `json:"files,omitempty"`
 	// ExpertPack — the enabled expert-pack artifact record (nil when the
 	// pack is disabled/absent).
 	ExpertPack *ArtifactDigest `json:"expert_pack,omitempty"`
@@ -151,14 +165,37 @@ func ManifestFingerprint(m *Manifest) string {
 	f("storage.model_path", m.Storage.ModelPath)
 	f("storage.expert_path", m.Storage.ExpertPath)
 	f("storage.preferred_device_id", m.Storage.PreferredDeviceID)
+	// v21.2 slice B: provenance/inventory/resources are identity too —
+	// changing the declared source, licence, file set or footprint
+	// voids prior verification exactly like a revision change.
+	f("source.kind", m.Source.Kind)
+	f("source.repo", m.Source.Repo)
+	f("source.url", m.Source.URL)
+	f("license", m.License)
+	files := append([]ManifestFile(nil), m.Files...)
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	for _, file := range files {
+		f("files.path", file.Path)
+		fmt.Fprintf(h, "files.size_bytes\x00%d\x00", file.SizeBytes)
+		f("files.sha256", strings.ToLower(file.SHA256))
+	}
+	fmt.Fprintf(h, "resources.vram_bytes\x00%d\x00", m.Resources.VRAMBytes)
+	fmt.Fprintf(h, "resources.ram_bytes\x00%d\x00", m.Resources.RAMBytes)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
 // DefaultVerificationRoots are the roots an artifact path may resolve
-// under: the repo's canonical model store (/models) plus the manifest
-// directory itself (dev fixtures colocated with their manifests).
+// under: the repo's canonical model store (/models), the manifest
+// directory itself (dev fixtures colocated with their manifests), and
+// an operator-declared SCARLIX_MODELS_ROOT for a relocated model
+// store (v21.2 slice B — download-models.sh MODELS_DIR override).
 func DefaultVerificationRoots(manifestsDir string) []string {
 	roots := []string{"/models"}
+	if r := strings.TrimSpace(os.Getenv("SCARLIX_MODELS_ROOT")); r != "" {
+		if abs, err := filepath.Abs(r); err == nil {
+			roots = append(roots, abs)
+		}
+	}
 	if abs, err := filepath.Abs(manifestsDir); err == nil && abs != "" {
 		roots = append(roots, abs)
 	}
@@ -316,6 +353,19 @@ func VerifyManifestArtifacts(m *Manifest, roots []string) ArtifactVerification {
 
 	if strings.TrimSpace(m.Storage.ModelPath) == "" {
 		rec.Notes = append(rec.Notes, "no storage.model_path declared — nothing to verify (metadata-only manifest)")
+		allOK = false
+	} else if len(m.Files) > 0 {
+		// Per-file inventory (v21.2 slice B) supersedes the
+		// whole-directory checkpoint digest: each declared file is
+		// size-checked then hashed streaming, with a named status.
+		// The checkpoint digest remains the declared binding
+		// fingerprint; the files are the verified bytes.
+		rec.Files = verifyFiles(m, roots)
+		for _, fv := range rec.Files {
+			if fv.Status != "verified" {
+				allOK = false
+			}
+		}
 	} else {
 		rec.Checkpoint = verifyOne(m.Storage.ModelPath, m.Checkpoint.SHA256, roots)
 		if rec.Checkpoint.Error != "" || !rec.Checkpoint.Match {
@@ -335,7 +385,7 @@ func VerifyManifestArtifacts(m *Manifest, roots []string) ArtifactVerification {
 		}
 	}
 
-	rec.AllVerified = allOK && (rec.Checkpoint != nil)
+	rec.AllVerified = allOK && (rec.Checkpoint != nil || len(rec.Files) > 0)
 	return rec
 }
 
@@ -411,4 +461,197 @@ func ResolveVerificationStorePath(manifestsDir string) string {
 		return ""
 	}
 	return filepath.Join(manifestsDir, "verification.json")
+}
+
+// verifyFiles hashes every declared file under storage.model_path.
+// The model directory itself must resolve under a configured root
+// (the resolveArtifactPath discipline); each file path was already
+// validated relative and escape-free, and the joined path is
+// re-checked against the resolved directory after symlink resolution.
+func verifyFiles(m *Manifest, roots []string) []FileVerification {
+	out := make([]FileVerification, 0, len(m.Files))
+	dir, err := resolveArtifactPath(m.Storage.ModelPath, roots)
+	if err != nil {
+		for _, f := range m.Files {
+			out = append(out, FileVerification{Path: f.Path, Status: "error",
+				DeclaredSHA256: strings.ToLower(f.SHA256),
+				Error:          fmt.Sprintf("model directory unresolvable: %v", err)})
+		}
+		return out
+	}
+	for _, f := range m.Files {
+		fv := FileVerification{Path: f.Path, DeclaredSHA256: strings.ToLower(f.SHA256)}
+		joined := filepath.Join(dir, filepath.Clean(f.Path))
+		if resolved, rerr := filepath.EvalSymlinks(joined); rerr == nil {
+			joined = resolved
+		}
+		if joined != dir && !strings.HasPrefix(joined, dir+string(filepath.Separator)) {
+			fv.Status = "error"
+			fv.Error = "file resolves outside the model directory (symlink escape refused)"
+			out = append(out, fv)
+			continue
+		}
+		info, serr := os.Stat(joined)
+		if serr != nil {
+			if os.IsNotExist(serr) {
+				fv.Status = "missing"
+			} else {
+				fv.Status = "error"
+				fv.Error = serr.Error()
+			}
+			out = append(out, fv)
+			continue
+		}
+		if info.IsDir() {
+			fv.Status = "error"
+			fv.Error = "declared file is a directory"
+			out = append(out, fv)
+			continue
+		}
+		fv.SizeBytes = info.Size()
+		if info.Size() != f.SizeBytes {
+			// Size alone proves mismatch; do not spend minutes
+			// hashing tens of GB to learn the same answer.
+			fv.Status = "mismatch"
+			fv.Error = fmt.Sprintf("size %d != declared %d", info.Size(), f.SizeBytes)
+			out = append(out, fv)
+			continue
+		}
+		computed, _, herr := digestFile(joined)
+		if herr != nil {
+			fv.Status = "error"
+			fv.Error = herr.Error()
+			out = append(out, fv)
+			continue
+		}
+		fv.ComputedSHA256 = computed
+		if computed == fv.DeclaredSHA256 {
+			fv.Status = "verified"
+		} else {
+			fv.Status = "mismatch"
+		}
+		out = append(out, fv)
+	}
+	return out
+}
+
+// Manifest status values (the manifest_status vocabulary): a model is
+// "verified" only with a recorded, fingerprint-bound, all-matching
+// verification of a production-eligible manifest.
+const (
+	StatusVerified   = "verified"
+	StatusUnverified = "unverified"
+	StatusMissing    = "missing"
+	StatusMismatch   = "mismatch"
+	StatusInvalid    = "invalid"
+	StatusNone       = "none"
+)
+
+// GateResult is the production-manifest gate answer for one model id:
+// the status, the named reason when not verified, and the manifest
+// identity fields a consumer (gateway) cross-checks its own
+// declaration against.
+type GateResult struct {
+	Status            string
+	Reason            string
+	Source            string
+	Revision          string
+	License           string
+	CheckpointSHA256  string
+	SupportedBackends []string
+}
+
+// Verified reports the single production answer.
+func (g GateResult) Verified() bool { return g.Status == StatusVerified }
+
+// EvaluateGate is the pure gate over already-loaded inputs (tests and
+// callers with their own loading): production eligibility + recorded
+// verification bound to the CURRENT manifest fingerprint.
+func EvaluateGate(m *Manifest, rec *ArtifactVerification, hasRec bool) GateResult {
+	if m == nil {
+		return GateResult{Status: StatusNone, Reason: "no manifest declares this model"}
+	}
+	g := GateResult{
+		Source: m.SourceString(), Revision: m.Revision, License: m.License,
+		CheckpointSHA256:  strings.ToLower(m.Checkpoint.SHA256),
+		SupportedBackends: append([]string(nil), m.Runtime.SupportedBackends...),
+	}
+	if reasons := ProductionReasons(m); len(reasons) > 0 {
+		g.Status = StatusInvalid
+		g.Reason = "manifest is not production-eligible: " + strings.Join(reasons, "; ")
+		return g
+	}
+	if !hasRec || rec == nil {
+		g.Status = StatusUnverified
+		g.Reason = "no artifact verification recorded — run scarlix-inventory --verify-manifests"
+		return g
+	}
+	if rec.ManifestFingerprint == "" || rec.ManifestFingerprint != ManifestFingerprint(m) {
+		g.Status = StatusUnverified
+		g.Reason = "verification record is not bound to the current manifest (identity changed after verification) — re-run scarlix-inventory --verify-manifests"
+		return g
+	}
+	if rec.AllVerified {
+		g.Status = StatusVerified
+		return g
+	}
+	// Name the worst per-file outcome; mismatch outranks missing
+	// (bytes present but wrong is the louder signal).
+	g.Status = StatusUnverified
+	g.Reason = "recorded verification did not verify all artifacts — re-run scarlix-inventory --verify-manifests"
+	for _, fv := range rec.Files {
+		if fv.Status == "missing" && g.Status != StatusMismatch {
+			g.Status = StatusMissing
+			g.Reason = fmt.Sprintf("declared file %q is missing on disk", fv.Path)
+		}
+		if fv.Status == "mismatch" {
+			g.Status = StatusMismatch
+			g.Reason = fmt.Sprintf("declared file %q does not match its manifest size/sha256", fv.Path)
+		}
+	}
+	if rec.Checkpoint != nil && rec.Checkpoint.Error == "" && !rec.Checkpoint.Match {
+		g.Status = StatusMismatch
+		g.Reason = "checkpoint bytes do not match the declared sha256"
+	}
+	return g
+}
+
+// ProductionManifestGate resolves manifests + verification store at
+// CALL time (the admission ProductionModelSource discipline: no
+// cache, a manifest edited or re-verified between requests is seen
+// by the next one) and evaluates the gate for id.
+func ProductionManifestGate(id string) GateResult {
+	dir := ResolveManifestsDir()
+	loaded := LoadManifests(dir)
+	var found *Manifest
+	for i := range loaded.Manifests {
+		if loaded.Manifests[i].ID == id {
+			found = &loaded.Manifests[i]
+			break
+		}
+	}
+	if found == nil {
+		for _, inv := range loaded.Invalid {
+			if strings.TrimSuffix(filepath.Base(inv.Path), ".manifest.yaml") == id {
+				return GateResult{Status: StatusInvalid,
+					Reason: "manifest failed validation: " + strings.Join(inv.Reasons, "; ")}
+			}
+		}
+		return GateResult{Status: StatusNone, Reason: "no manifest declares this model in models.d"}
+	}
+	path := ResolveVerificationStorePath(dir)
+	if path == "" {
+		return EvaluateGate(found, nil, false)
+	}
+	store, err := LoadVerificationStore(path)
+	if err != nil {
+		g := EvaluateGate(found, nil, false)
+		g.Reason = fmt.Sprintf("verification store unusable (fail-closed): %v", err)
+		return g
+	}
+	rec, ok := store[id]
+	if !ok {
+		return EvaluateGate(found, nil, false)
+	}
+	return EvaluateGate(found, &rec, true)
 }

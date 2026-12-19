@@ -84,8 +84,11 @@ services:
       # v21.2 OPT-IN own OpenAI gateway (/v1/* in ScarliHQ — LiteLLM
       # replacement candidate; disabled by default, routes do not exist
       # until enabled). Requires a scarlix.gateway/v1 config declaring
-      # t1 (sglang/vllm) + t2 (beellama) tiers and models with manifest
-      # shape; t3 InferSSD is experimental and refused by routing.
+      # t1 (sglang/vllm) + t2 (beellama) tiers and models referencing
+      # models.d manifests by manifest_id (v21.2 slice B: production
+      # models route only when the manifest is production-eligible
+      # AND byte-verified via scarlix-inventory --verify-manifests);
+      # t3 InferSSD is experimental and refused by routing.
       # Per-profile keys + the shared budget ledger apply.
       #   - SCARLIHQ_GATEWAY_ENABLED=true
       #   - SCARLIHQ_GATEWAY_CONFIG=/etc/scarlix/gateway.json

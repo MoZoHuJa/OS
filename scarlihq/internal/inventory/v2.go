@@ -91,7 +91,9 @@ type ModelExecutionView struct {
 	// model: "declared" (a schema-valid manifest matched — its metadata
 	// is trusted AS A DECLARATION; v19.7.1 renamed this from "verified",
 	// which conflated schema validity with byte verification,
-	// KPK-19.7.0-P2-04), "none" (no manifest found), or
+	// KPK-19.7.0-P2-04), "verified"/"missing"/"mismatch" (v21.2
+	// slice B: a recorded byte verification exists and the gate
+	// outcome names it), "none" (no manifest found), or
 	// "invalid:<path>" (a manifest for this ID failed validation — its
 	// reasons are in Placement.Reasons).
 	ManifestStatus string `json:"manifest_status"`
@@ -311,6 +313,15 @@ func BuildSnapshotV2Local() (*InventorySnapshotV2, error) {
 			if rec, ok := verifications[m.ID]; ok {
 				vcopy := rec
 				view.ArtifactVerification = &vcopy
+				// v21.2 slice B: manifest_status carries the gate
+				// outcome when a verification record exists —
+				// "verified" only for production-eligible +
+				// fingerprint-bound all-matching bytes; missing/
+				// mismatch name the failure. Otherwise "declared".
+				switch gate := modelmeta.EvaluateGate(&mm, &rec, true); gate.Status {
+				case modelmeta.StatusVerified, modelmeta.StatusMissing, modelmeta.StatusMismatch:
+					view.ManifestStatus = gate.Status
+				}
 			}
 		} else if status, ok := invalidByID[m.ID]; ok {
 			view.ManifestStatus = status

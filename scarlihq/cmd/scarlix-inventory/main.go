@@ -58,6 +58,7 @@ import (
 	"time"
 
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/registry"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/storage"
 )
@@ -79,6 +80,7 @@ func main() {
 	v2ModelsFlag := flag.Bool("v2-models", false, "print the model execution views + freshness")
 	benchTarget := flag.String("storage-benchmark", "", "run the OPT-IN bounded sequential-read benchmark on this directory (operator diagnostic; writes+removes one temp file)")
 	benchDuration := flag.Duration("duration", 0, "benchmark read window (required with --storage-benchmark; 1s..30s)")
+	verifyManifests := flag.Bool("verify-manifests", false, "verify models.d manifests against on-disk bytes (per-file sha256), record the verification store, print status JSON; exit 1 when any manifest is invalid or not verified")
 	hostSnapshot := flag.String("host-snapshot", "", "publish the v21.0 host-bridge inventory transport file at <path> (atomic; run host-side by the scarlix-host-bridge timer)")
 	benchSize := flag.Int64("size", 0, "benchmark temp file size in bytes (required with --storage-benchmark; 32MiB..1GiB)")
 	benchBlock := flag.Int("block", 0, "benchmark read block size in bytes (optional with --storage-benchmark; 4KiB..8MiB; default 1MiB)")
@@ -86,12 +88,12 @@ func main() {
 
 	// Reject conflicting flags (only one mode at a time).
 	flagsSet := 0
-	for _, b := range []*bool{gpusFlag, runtimesFlag, modelsFlag, v2Flag, v2StorageFlag, v2ModelsFlag} {
+	for _, b := range []*bool{gpusFlag, runtimesFlag, modelsFlag, v2Flag, v2StorageFlag, v2ModelsFlag, verifyManifests} {
 		if *b {
 			flagsSet++
 		}
 	}
-	for _, s := range []*string{runtimeInspect, runtimeStatus, modelInspect, modelHealth, benchTarget} {
+	for _, s := range []*string{runtimeInspect, runtimeStatus, modelInspect, modelHealth, benchTarget, hostSnapshot} {
 		if *s != "" {
 			flagsSet++
 		}
@@ -237,6 +239,21 @@ func main() {
 			"models":    snap.Models,
 			"sources":   filterSourcesCLI(snap.Sources, "models", "models.manifests"),
 		}
+	case *verifyManifests:
+		// v21.2 slice B: the operator door admission/planner/gateway
+		// have referenced since v19.7.1 ("run scarlix-inventory
+		// --verify-manifests") — it did not exist; verification
+		// records could not be produced. Hashing is explicit and
+		// operator-triggered (never a snapshot side effect).
+		payload, err = runVerifyManifests()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "scarlix-inventory: %v\n", err)
+			// Still print the status JSON when one was produced.
+			if payload != nil {
+				_ = enc.Encode(payload)
+			}
+			os.Exit(1)
+		}
 	default:
 		payload = collectSystemStatus()
 	}
@@ -378,4 +395,62 @@ func readUptime() int64 {
 		return 0
 	}
 	return int64(f)
+}
+
+// runVerifyManifests loads models.d, verifies every valid manifest's
+// declared bytes (per-file inventory when declared), persists the
+// verification store, and returns the status report. A non-nil error
+// (exit 1) means at least one manifest is invalid or not verified —
+// the report is still returned so the operator sees every status.
+func runVerifyManifests() (interface{}, error) {
+	dir := modelmeta.ResolveManifestsDir()
+	if dir == "" {
+		return nil, fmt.Errorf("no manifest directory resolved (SCARLIX_MODELS_D, /etc/scarlix/models.d, ./models.d)")
+	}
+	loaded := modelmeta.LoadManifests(dir)
+	roots := modelmeta.DefaultVerificationRoots(dir)
+	type result struct {
+		ModelID    string                         `json:"model_id"`
+		Status     string                         `json:"status"`
+		Reason     string                         `json:"reason,omitempty"`
+		Production bool                           `json:"production_eligible"`
+		Record     modelmeta.ArtifactVerification `json:"record"`
+	}
+	results := []result{}
+	records := []modelmeta.ArtifactVerification{}
+	allOK := len(loaded.Invalid) == 0 && len(loaded.Manifests) > 0
+	for i := range loaded.Manifests {
+		m := &loaded.Manifests[i]
+		rec := modelmeta.VerifyManifestArtifacts(m, roots)
+		records = append(records, rec)
+		gate := modelmeta.EvaluateGate(m, &rec, true)
+		results = append(results, result{
+			ModelID: m.ID, Status: gate.Status, Reason: gate.Reason,
+			Production: len(modelmeta.ProductionReasons(m)) == 0, Record: rec,
+		})
+		if !rec.AllVerified {
+			allOK = false
+		}
+	}
+	storePath := modelmeta.ResolveVerificationStorePath(dir)
+	if storePath == "" {
+		return nil, fmt.Errorf("no verification store path resolvable")
+	}
+	if err := modelmeta.SaveVerificationStore(storePath, records); err != nil {
+		return nil, fmt.Errorf("saving verification store %s: %w", storePath, err)
+	}
+	invalid := []map[string]interface{}{}
+	for _, inv := range loaded.Invalid {
+		invalid = append(invalid, map[string]interface{}{"path": inv.Path, "reasons": inv.Reasons})
+	}
+	report := map[string]interface{}{
+		"manifests_dir":      dir,
+		"verification_store": storePath,
+		"results":            results,
+		"invalid":            invalid,
+	}
+	if !allOK {
+		return report, fmt.Errorf("not every manifest verified (see status JSON; invalid=%d, manifests=%d)", len(loaded.Invalid), len(loaded.Manifests))
+	}
+	return report, nil
 }
