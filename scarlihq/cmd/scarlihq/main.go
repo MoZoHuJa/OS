@@ -27,6 +27,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/mcp"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/memory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/nodeidentity"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/planner"
@@ -866,6 +867,62 @@ func main() {
 		log.Printf("OpenAI gateway enabled (/v1/chat/completions, /v1/completions, /v1/embeddings, /v1/models — per-profile keys, budget reserve/settle, audit without prompt content, t1->t2 failover before the first byte, InferSSD t3 refused, no cloud fallback; config %s)", configPath)
 	} else {
 		log.Printf("OpenAI gateway disabled; set SCARLIHQ_GATEWAY_ENABLED=true + SCARLIHQ_GATEWAY_CONFIG=<path> to enable (/v1/* — v21.2 own gateway, replaces the removed LiteLLM)")
+	}
+
+	// v21.3 slice A (roadmap §3.3, decisions 1C/10B): the Memory core —
+	// opt-in like every surface. Disabled (default), /api/memory/*
+	// does not exist. Enabled requires the vault path (the markdown
+	// source of truth); Qdrant/qmd/gateway-embedding are separately
+	// opt-in backends behind interfaces, none runs by default.
+	// Sensitive records wait for approval; recall refuses by name
+	// when no backend is configured.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_ENABLED")), "true") {
+		vaultDir := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_VAULT"))
+		if vaultDir == "" {
+			log.Fatal("memory enabled but SCARLIHQ_MEMORY_VAULT is missing (path to the markdown vault — the source of truth, never guessed)")
+		}
+		svc := &memory.Service{
+			Vault: &memory.Vault{Dir: vaultDir},
+			Audit: func(a memory.AuditRecord) {
+				log.Printf("AUDIT memory actor=%s action=%s record=%s profile=%s outcome=%s", a.Actor, a.Action, a.RecordID, a.Profile, a.Outcome)
+			},
+		}
+		if qdrantURL := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_QDRANT_URL")); qdrantURL != "" {
+			collection := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_QDRANT_COLLECTION"))
+			if collection == "" {
+				collection = "scarlix-memory"
+			}
+			idx, err := memory.NewQdrantIndex(qdrantURL, collection)
+			if err != nil {
+				log.Fatalf("memory qdrant configuration failed: %v", err)
+			}
+			svc.Index = idx
+		}
+		if embedModel := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_EMBED_MODEL")); embedModel != "" {
+			embedBase := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_EMBED_URL"))
+			if embedBase == "" {
+				embedBase = "http://127.0.0.1:8090"
+			}
+			keys := map[string]string{}
+			for _, pair := range strings.Split(os.Getenv("SCARLIHQ_MEMORY_EMBED_KEYS"), ",") {
+				if k, v, ok := strings.Cut(strings.TrimSpace(pair), ":"); ok && k != "" && v != "" {
+					keys[k] = v
+				}
+			}
+			emb, err := memory.NewGatewayEmbedder(embedBase, embedModel, keys)
+			if err != nil {
+				log.Fatalf("memory embedder configuration failed: %v", err)
+			}
+			svc.Embedder = emb
+		}
+		if qmdBin := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_QMD_BIN")); qmdBin != "" {
+			svc.Lexical = &memory.QmdSearcher{Bin: qmdBin, VaultDir: vaultDir}
+		}
+		memHandler := &memory.Handler{Svc: svc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
+		memHandler.RegisterRoutes(mux)
+		log.Printf("Memory core enabled (/api/memory/records|recall|approve|forget — vault %s, index=%v embedder=%v qmd=%v; sensitive records pending approval, per-profile isolation, audit without content)", vaultDir, svc.Index != nil, svc.Embedder != nil, svc.Lexical != nil)
+	} else {
+		log.Printf("Memory core disabled; set SCARLIHQ_MEMORY_ENABLED=true + SCARLIHQ_MEMORY_VAULT=<path> to enable (/api/memory/* — v21.3 slice A)")
 	}
 
 	apiHandler.RegisterRoutes(mux)
