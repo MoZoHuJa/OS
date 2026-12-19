@@ -3,19 +3,19 @@ set -euo pipefail
 
 # SCARLIX OS v19.2.9 — Model Downloader (v17.5 keys, correct HF repo IDs)
 #
+# v21.2: HuggingFace models only — the SGLang AWQ safetensors (T1) and the
+#   BeeLlama GGUF (T2 CPU, last fallback). No container is started and no
+#   tag-based pull happens here; the gateway lives in ScarliHQ (opt-in).
 # v18.5 FIXES:
-#   - Missing Ollama compose file = FAILED (was: silently skipped → false "complete")
 #   - Missing SGLang hf_repo = FAILED (was: warn only → false "complete")
 #   - Disk-space check before EACH download (not just start — partial-download protection)
 # v17.9.7 FIXES:
 #   - FAILED counter (FAILED=$((FAILED+1)) — was boolean overwrite)
 #   - Disk-space pre-check on /models (fail-hard < 10GB)
 # v17.9.5 FIXES (vs v17.5):
-#   - Uses v17.5 keys: .beellama.* (not .llamacpp.*), .ollama.model (not .ollama_main)
+#   - Uses v17.5 keys: .beellama.* (not .llamacpp.*)
 #   - SGLang: uses hf_repo field (not model_path which is local path)
 #   - Uses python venv for huggingface_hub (PEP 668 safe)
-#   - Waits for Ollama API before pull
-#   - Correct container names (ollama-agent, not ollama-main)
 
 # v18.5 P0: download-models.sh needs root for /var/lock + /var/log/scarlix/ + pacman
 # v18.8 P1: Drop -E (was: sudo -E preserved entire env → unnecessary surface for
@@ -67,7 +67,7 @@ if [ -n "$FREE_MB" ]; then
     exit 1
   elif [ "$FREE_MB" -lt 51200 ]; then
     echo "  ⚠ WARNING: < 50GB free on /models — full models may not fit (need 50-150GB)" | tee -a "$LOG_FILE"
-    echo "  Continuing anyway (SGLang AWQ ~9GB, GGUF ~9GB, Ollama qwen2.5:3b ~2GB)..." | tee -a "$LOG_FILE"
+    echo "  Continuing anyway (SGLang AWQ ~9GB, GGUF ~9GB)..." | tee -a "$LOG_FILE"
   fi
 fi
 
@@ -99,7 +99,7 @@ HF_CLI="$VENV_DIR/bin/huggingface-cli"
 # v18.5 P1: Validate models.yaml schema (was: silent fail on typos like hf_repo_id)
 validate_models_yaml() {
   local errors=0
-  local required_keys=(".sglang.hf_repo" ".sglang.model_path" ".beellama.hf_repo" ".beellama.hf_file" ".ollama.model")
+  local required_keys=(".sglang.hf_repo" ".sglang.model_path" ".beellama.hf_repo" ".beellama.hf_file")
   echo "  Validating models.yaml schema..." | tee -a "$LOG_FILE"
   for key in "${required_keys[@]}"; do
     local val
@@ -130,7 +130,7 @@ validate_models_yaml() {
 }
 validate_models_yaml || exit 1
 
-TOTAL_STEPS=4
+TOTAL_STEPS=3
 CURRENT_STEP=0
 FAILED=0
 progress() {
@@ -140,10 +140,10 @@ progress() {
   echo "[$CURRENT_STEP/$TOTAL_STEPS] ($pct%) $1" | tee -a "$LOG_FILE"
 }
 
-# === Step 1: SGLang model (safetensors, GPU 0) ===
+# === Step 1: SGLang model (AWQ safetensors, T1, GPU 0) ===
 # v17.9.5 FIX: Use hf_repo field (not model_path which is local)
 # v18.5 FIX: missing hf_repo = FAILED (was: warn only → false "complete")
-progress "SGLang model (safetensors)"
+progress "SGLang model (AWQ safetensors)"
 SGLANG_HF_REPO=$(yq -r '.sglang.hf_repo // empty' "$MODELS_CONFIG" 2>/dev/null || echo "")
 if [ -z "$SGLANG_HF_REPO" ]; then
   echo "  ✗ No .sglang.hf_repo in models.yaml — SGLang is REQUIRED (Tier-1 engine)" | tee -a "$LOG_FILE"
@@ -253,14 +253,15 @@ progress "BeeLlama/llama.cpp GGUF model (CPU offline)"
 BEE_HF_REPO=$(yq -r '.beellama.hf_repo // empty' "$MODELS_CONFIG" 2>/dev/null || echo "")
 BEE_HF_FILE=$(yq -r '.beellama.hf_file // empty' "$MODELS_CONFIG" 2>/dev/null || echo "")
 if [ -z "$BEE_HF_REPO" ] || [ -z "$BEE_HF_FILE" ]; then
-  # v18.8 P1: BeeLlama is Tier-4 CPU fallback — optional but warned (was: silent
+  # v18.8 P1: BeeLlama is the T2 CPU fallback — optional but warned (was: silent
   #   "NOT downloaded" → download-models.sh exited SUCCESS even though offline
   #   fallback model was missing → scarlix-mode offline would fail later with
   #   no model. Now: explicit warning that offline mode will be broken without it,
-  #   but NOT FAILED++ since BeeLlama is optional — SGLang+Ollama stack still works.)
+  #   but NOT FAILED++ since BeeLlama is optional — the SGLang T1 stack still
+  #   works, just with no CPU fallback if the GPU engines fail (v21.2).)
   echo "  ⚠ No .beellama.hf_repo/hf_file in models.yaml — GGUF NOT downloaded" | tee -a "$LOG_FILE"
   echo "  ⚠ OFFLINE MODE (scarlix-mode offline) WILL NOT WORK without this model" | tee -a "$LOG_FILE"
-  echo "  ⚠ AI/creative/game/turbo modes still work (SGLang + Ollama fallback)" | tee -a "$LOG_FILE"
+  echo "  ⚠ AI mode still works via SGLang (T1), but with NO CPU fallback" | tee -a "$LOG_FILE"
 else
   # v18.5.3 P0: Check disk space before BeeLlama download
   check_disk_space 10000 || { FAILED=$((FAILED+1)); continue_skipped=1; }
@@ -276,54 +277,7 @@ else
   unset continue_skipped 2>/dev/null || true
 fi
 
-# === Step 3: Ollama model (CPU fallback) ===
-# v17.9.5 FIX: Uses .ollama.model (not .ollama_main.model), correct container name
-# v18.5 FIX: missing compose file = FAILED (was: silently skipped → false "complete")
-progress "Ollama model"
-OLLAMA_MODEL=$(yq -r '.ollama.model // "qwen2.5:3b"' "$MODELS_CONFIG" 2>/dev/null || echo "qwen2.5:3b")
-echo "  Pulling Ollama model: $OLLAMA_MODEL" | tee -a "$LOG_FILE"
-# Start Ollama container
-if ! command -v docker >/dev/null 2>&1; then
-  echo "  ✗ Docker not installed — Ollama model NOT pulled" | tee -a "$LOG_FILE"
-  FAILED=$((FAILED+1))
-else
-  COMPOSE_FILE="/opt/scarlix/ai/ollama/docker-compose.yml"
-  if [ ! -f "$COMPOSE_FILE" ]; then
-    echo "  ✗ Ollama compose file missing: $COMPOSE_FILE" | tee -a "$LOG_FILE"
-    FAILED=$((FAILED+1))
-  else
-    # v18.5.2 P1: Don't mask docker compose failure (was: || true → continued → 60s wait → docker exec fail)
-    if ! docker compose -f "$COMPOSE_FILE" up -d >> "$LOG_FILE" 2>&1; then
-      echo "  ✗ Ollama container startup FAILED" | tee -a "$LOG_FILE"
-      FAILED=$((FAILED+1))
-    else
-      # Wait for Ollama API to be ready (max 60s)
-      echo "  Waiting for Ollama API..." | tee -a "$LOG_FILE"
-      # v18.5.3 P0: Track ready state (was: break from loop but continued to docker exec regardless)
-      OLLAMA_API_READY=false
-      for _ in $(seq 1 12); do
-        if curl -sf http://localhost:11435/api/tags >/dev/null 2>&1 || curl -sf http://localhost:11434/api/tags >/dev/null 2>&1; then
-          echo "  Ollama API ready" | tee -a "$LOG_FILE"
-          OLLAMA_API_READY=true
-          break
-        fi
-        sleep 5
-      done
-      # v18.5.3 P0: Only pull if API actually became ready (was: continued to docker exec even after timeout)
-      if [ "$OLLAMA_API_READY" != true ]; then
-        echo "  ✗ Ollama API did not become ready within 60s — skipping model pull" | tee -a "$LOG_FILE"
-        FAILED=$((FAILED+1))
-      elif docker exec ollama-agent ollama pull "$OLLAMA_MODEL" >> "$LOG_FILE" 2>&1; then
-        echo "  ✓ Ollama model pulled: $OLLAMA_MODEL" | tee -a "$LOG_FILE"
-      else
-        echo "  ✗ Ollama pull FAILED" | tee -a "$LOG_FILE"
-        FAILED=$((FAILED+1))
-      fi
-    fi
-  fi
-fi
-
-# === Step 4: Verify ===
+# === Step 3: Verify ===
 progress "Verification"
 echo "  Models in /models:" | tee -a "$LOG_FILE"
 ls -lh "$MODELS_DIR"/*.gguf 2>/dev/null | tee -a "$LOG_FILE" || echo "  (no .gguf files found)" | tee -a "$LOG_FILE"

@@ -87,7 +87,8 @@ fix_install_yq() { pacman -S --noconfirm yq; }
 #   /opt/scarlix/.env (was: fallback wrote model paths to /opt/scarlix/.env
 #   → if doctor was called to fix missing /etc/scarlix/.env, fallback created
 #   the WRONG file. Doctor said "Fixed" but /etc/scarlix/.env stayed missing.
-#   Now: fallback writes minimal secrets (SCARLIHQ_TOKEN + LITELLM_MASTER_KEY)
+#   Now: fallback writes the minimal secret (SCARLIHQ_TOKEN — v21.2: the
+#   gateway uses per-profile keys, there is no master key to generate)
 #   to /etc/scarlix/.env, which is what the doctor check below expects.)
 fix_generate_env() {
   if [ -f /etc/systemd/system/generate-env.sh ]; then
@@ -95,8 +96,8 @@ fix_generate_env() {
   else
     # Fallback: minimal secrets to /etc/scarlix/.env (was: model paths to /opt/scarlix/.env)
     mkdir -p /etc/scarlix
-    printf 'SCARLIHQ_TOKEN=%s\nLITELLM_MASTER_KEY=sk-scarlix-%s\n' \
-      "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" \
+    printf 'SCARLIHQ_TOKEN=%s\n' \
+      "$(openssl rand -hex 32)" \
       > /etc/scarlix/.env && chmod 600 /etc/scarlix/.env
   fi
 }
@@ -335,7 +336,7 @@ fi
 # === Containers + API Health ===
 echo ""
 echo "=== AI Containers + API Health ==="
-for c in sglang vllm beellama ollama-agent; do
+for c in sglang vllm beellama; do
   STATUS=$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo "not_found")
   if [ "$STATUS" = "not_found" ]; then
     echo "  • $c: not created"
@@ -369,84 +370,48 @@ for c in sglang vllm beellama ollama-agent; do
         beellama)
           http_ok http://127.0.0.1:11438/health && pass "$c: API healthy" || warn "$c: running, API not responding"
           ;;
-        ollama-agent)
-          http_ok http://127.0.0.1:11435/api/tags && pass "$c: API healthy" || warn "$c: running, API not responding"
-          ;;
       esac
       ;;
   esac
 done
 
-# v18.8.1 P1: LiteLLM gateway check (was: doctor only checked individual engines,
-#   not the unified gateway. If LiteLLM is down or routing is broken, clients
-#   can't reach any backend even though SGLang/Ollama are healthy. Now: check
-#   container + /health + /v1/models + logical model scarlix-default exists.)
+# v21.2: ScarliHQ gateway check (was: a separate gateway container with a
+#   master key). The OpenAI gateway is now an opt-in ScarliHQ surface —
+#   /v1/* on loopback :8090, registered only when SCARLIHQ_GATEWAY_ENABLED
+#   + SCARLIHQ_GATEWAY_CONFIG are set, authenticated with per-profile keys.
+#   Probe /v1/models WITHOUT a key and read the status code:
+#     401/403 = route exists, auth required → gateway enabled
+#     200     = route answering → gateway enabled
+#     404     = route not registered → gateway disabled (opt-in, fail-soft:
+#               reported as info, never a WARN/FAIL — direct engine access
+#               is the default path)
+#     000     = ScarliHQ unreachable (already reported above, fail-soft here)
+#   The probe sends no credentials and the empty-key refusal happens before
+#   the auth rate limiter, so doctor runs never count as failed logins.
 echo ""
-echo "=== LiteLLM Gateway ==="
-LITELLM_STATUS=$(docker inspect -f '{{.State.Status}}' litellm 2>/dev/null || echo "not_found")
-if [ "$LITELLM_STATUS" = "not_found" ]; then
-  warn "litellm: not created (optional — unified gateway. Run: docker compose -f /opt/scarlix/ai/litellm/docker-compose.yml up -d)"
-elif [ "$LITELLM_STATUS" != "running" ]; then
-  warn "litellm: $LITELLM_STATUS (not running — gateway unavailable, direct backend access still works)"
-else
-  LITELLM_HEALTH=$(docker inspect -f '{{.State.Health.Status}}' litellm 2>/dev/null || echo "none")
-  case "$LITELLM_HEALTH" in
-    healthy)
-      pass "litellm: healthy"
+echo "=== ScarliHQ Gateway (opt-in) ==="
+if command -v curl >/dev/null 2>&1; then
+  GATEWAY_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8090/v1/models 2>/dev/null || true)
+  [ -n "$GATEWAY_CODE" ] || GATEWAY_CODE="000"
+  case "$GATEWAY_CODE" in
+    401|403)
+      pass "gateway: enabled (/v1/models on :8090 requires a per-profile key — HTTP $GATEWAY_CODE without one, as expected)"
       ;;
-    starting)
-      warn "litellm: starting"
+    200)
+      pass "gateway: enabled (/v1/models on :8090 answering)"
       ;;
-    unhealthy)
-      fail "litellm: unhealthy"
+    404)
+      echo "  • gateway: disabled (opt-in — set SCARLIHQ_GATEWAY_ENABLED=true + SCARLIHQ_GATEWAY_CONFIG in ScarliHQ to enable; direct engine access still works)"
+      ;;
+    000)
+      echo "  • gateway: not reachable on 127.0.0.1:8090 (ScarliHQ down — see the dashboard section above; gateway is opt-in)"
       ;;
     *)
-      # No healthcheck — probe /health/liveliness directly (v18.8.6 P0:
-      #   /health requires auth when master_key is set → 401 false-negative;
-      #   /health/liveliness is unauthed liveness probe).
-      if http_ok http://127.0.0.1:4001/health/liveliness; then
-        pass "litellm: API healthy"
-      else
-        warn "litellm: running, /health/liveliness not responding"
-      fi
+      warn "gateway: /v1/models returned HTTP $GATEWAY_CODE (unexpected — check ScarliHQ logs)"
       ;;
   esac
-  # Check logical model scarlix-default exists in LiteLLM routing
-  if [ -n "${LITELLM_MASTER_KEY:-}" ] || [ -f /etc/scarlix/.env ]; then
-    # v18.8.2 P1: Read LITELLM_MASTER_KEY from /etc/scarlix/.env (was: /opt/scarlix/.env
-    #   — that file holds only model paths, not secrets. Secrets are in /etc/scarlix/.env
-    #   root:root 600. This was a direct consequence of P0-1 — the key wasn't generated
-    #   at all, and even if it were, doctor looked in the wrong file.)
-    LITELLM_KEY="${LITELLM_MASTER_KEY:-$(grep '^LITELLM_MASTER_KEY=' /etc/scarlix/.env 2>/dev/null | cut -d= -f2 || echo '')}"
-    if [ -n "$LITELLM_KEY" ]; then
-      if curl -sf --max-time 3 -H "Authorization: Bearer $LITELLM_KEY" http://127.0.0.1:4001/v1/models 2>/dev/null | grep -q "scarlix-default"; then
-        pass "litellm: logical model 'scarlix-default' available"
-      else
-        warn "litellm: 'scarlix-default' not in /v1/models (routing config issue?)"
-      fi
-    fi
-  fi
-
-  # v18.8.2 P1 (P1-14): Verify SGLang backend model ID matches LiteLLM config
-  # (was: doctor only checked 'scarlix-default' exists, not that the real backend
-  #   model ID matches. LiteLLM config says openai/Qwen3-14B-AWQ, but SGLang might
-  #   serve a different id depending on --model-path --served-model-name. If they
-  #   don't match, LiteLLM primary always fails with "model not found".)
-  if [ "$LITELLM_STATUS" = "running" ]; then
-    SGLANG_STATUS=$(docker inspect -f '{{.State.Status}}' sglang 2>/dev/null || echo "not_found")
-    if [ "$SGLANG_STATUS" = "running" ]; then
-      # Get real model ID from SGLang /v1/models
-      SGLANG_MODEL_ID=$(curl -sf --max-time 3 http://127.0.0.1:30000/v1/models 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['data'][0]['id'] if d.get('data') else '')" 2>/dev/null || echo "")
-      if [ -n "$SGLANG_MODEL_ID" ]; then
-        # Check if LiteLLM config references this model
-        if grep -q "model: openai/$SGLANG_MODEL_ID" /opt/scarlix/ai/litellm/config.yaml 2>/dev/null; then
-          pass "sglang backend model ID '$SGLANG_MODEL_ID' matches LiteLLM config"
-        else
-          warn "sglang serves '$SGLANG_MODEL_ID' but LiteLLM config expects different ID (routing may fail)"
-        fi
-      fi
-    fi
-  fi
+else
+  echo "  • gateway: curl unavailable — /v1/models probe skipped"
 fi
 
 # === Disk ===

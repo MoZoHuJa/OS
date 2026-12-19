@@ -9,7 +9,7 @@ scarlix_mode:
 hud_theme: creative
 token_budget:
   monthly: 10000
-  model: qwen2.5:3b
+  model: scarlix-default
 content_filter:
   enabled: true
   blocklist: [violence, adult, drugs, gambling]

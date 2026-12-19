@@ -32,7 +32,6 @@ jobs:
           shellcheck -S warning files/usr/local/bin/download-models.sh
           shellcheck -S warning files/usr/local/bin/scarlix-host-bridge
           shellcheck -S warning files/usr/local/bin/generate-sha256sums.sh
-          shellcheck -S warning files/usr/local/bin/generate-litellm-config.sh
           shellcheck -S warning files/usr/local/bin/scarlix
           shellcheck -S warning files/usr/local/bin/scarlix-smoke-test.sh
           shellcheck -S warning files/usr/local/bin/scarlix-gaming-install
@@ -167,7 +166,6 @@ jobs:
           # Create a test .env with all required vars
           cat > /tmp/test-scarlix.env << 'TESTEOF'
           SCARLIHQ_TOKEN=test-token
-          LITELLM_MASTER_KEY=sk-test-key
           SCARLIX_VERSION=$(cat VERSION)
           SGLANG_MODEL_PATH=/models/test
           VLLM_MODEL_PATH=/models/test
@@ -181,8 +179,6 @@ jobs:
           #   .env → docker compose config silently fell back to defaults, hiding
           #   real interpolation bugs. Now: all env vars present.)
           SGLANG_SHM_SIZE=8gb
-          OLLAMA_KEEP_ALIVE=15m
-          OLLAMA_NUM_PARALLEL=2
           VLLM_TENSOR_PARALLEL=1
           VLLM_MAX_MODEL_LEN=32768
           LLAMACPP_CONTEXT_SIZE=32768
@@ -222,10 +218,6 @@ jobs:
             threads: 8
             cache_type_k: "q4_0"
             cache_type_v: "q4_0"
-          ollama:
-            model: "test-model:3b"
-            keep_alive: "10m"
-            num_parallel: 4
           MEOF
           # Generate .env from test models.yaml (simulate scarlix-mode generate_env_file)
           python3 << 'GENEOF'
@@ -242,8 +234,6 @@ jobs:
               f.write(f"VLLM_MAX_MODEL_LEN={m['vllm']['max_model_len']}\n")
               f.write(f"LLAMACPP_CONTEXT_SIZE={m['beellama']['context_size']}\n")
               f.write(f"LLAMACPP_THREADS={m['beellama']['threads']}\n")
-              f.write(f"OLLAMA_KEEP_ALIVE={m['ollama']['keep_alive']}\n")
-              f.write(f"OLLAMA_NUM_PARALLEL={m['ollama']['num_parallel']}\n")
           GENEOF
           # Validate that compose renders with these values
           # v18.9.0 fix: shm_size is normalized by docker compose config (5gb → bytes),
@@ -252,7 +242,6 @@ jobs:
           docker compose --env-file /tmp/test-runtime.env -f ai/sglang/docker-compose.yml config | grep -q "shm_size" || { echo "FAIL: SGLANG_SHM_SIZE not wired"; exit 1; }
           docker compose --env-file /tmp/test-runtime.env -f ai/vllm/docker-compose.yml config | grep -q "16384" || { echo "FAIL: VLLM_MAX_MODEL_LEN not wired"; exit 1; }
           docker compose --env-file /tmp/test-runtime.env -f ai/llamacpp/docker-compose.yml config | grep -q "8192" || { echo "FAIL: LLAMACPP_CONTEXT_SIZE not wired"; exit 1; }
-          docker compose --env-file /tmp/test-runtime.env -f ai/ollama/docker-compose.yml config | grep -q "10m" || { echo "FAIL: OLLAMA_KEEP_ALIVE not wired"; exit 1; }
           echo "All env wiring verified: models.yaml values appear in rendered compose configs"
 
   # v17.9.8 P2: Go build + vet + test for ScarliHQ (catches compile errors before release)
@@ -481,15 +470,15 @@ jobs:
           python-version: '3.12'
       - name: Install Python websockets + PyYAML libraries
         # v18.8.3 P1 fix: Added pyyaml (was: only websockets → Test 12 `import yaml`
-        #   failed with ModuleNotFoundError. Test 12 validates production LiteLLM
-        #   config.yaml which requires PyYAML to parse.)
+        #   failed with ModuleNotFoundError. v21.2 C1: Test 12 validates the
+        #   scarlix.gateway/v1 config example/template — JSON natively, YAML
+        #   if a template in that form ever lands in the repo.)
         run: pip install "websockets==13.1" "pyyaml==6.0.2"
       - name: Integration tests
         run: |
           # v18.7.6 P1: trap cleanup so any `exit 1` still tears down the container
           # (was: exit 1 skipped `docker stop/rm scarlihq-int` → container stayed running)
-          # v18.8.2 P1: trap also cleans up litellm-test (Test 11 container)
-          trap 'docker logs scarlihq-int 2>/dev/null | tail -20; docker stop scarlihq-int litellm-test 2>/dev/null || true; docker rm scarlihq-int litellm-test 2>/dev/null || true' EXIT
+          trap 'docker logs scarlihq-int 2>/dev/null | tail -20; docker stop scarlihq-int 2>/dev/null || true; docker rm scarlihq-int 2>/dev/null || true' EXIT
           # Setup test environment
           mkdir -p /tmp/scarlix-test/bridge-input /tmp/scarlix-test/bridge-state
           chmod 700 /tmp/scarlix-test/bridge-input /tmp/scarlix-test/bridge-state
@@ -655,216 +644,204 @@ jobs:
           print('  Test 10: PASS')
           PYEOF
 
-          # v18.8.2 P1 (P1-13): Test 11 — LiteLLM routing + fallback simulation
-          # (was: CI tested YAML/build/HTTP but never reálny inference routing.
-          #   LiteLLM routing bug (wrong model IDs) passed CI green. Now: mock
-          #   OpenAI backend + real LiteLLM container → verify chat completion
-          #   works + fallback triggers when primary goes down.)
-          echo "=== Test 11: LiteLLM routing + fallback (mock backends) ==="
-          # Create a mock OpenAI backend that returns a fixed response
-          mkdir -p /tmp/litellm-test/mock-backend
-          cat > /tmp/litellm-test/mock-backend/server.py << 'MOCKEOF'
-          import http.server, json, sys
-          PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 9999
-          RESPONSE = sys.argv[2] if len(sys.argv) > 2 else "primary-ok"
-          class Handler(http.server.BaseHTTPRequestHandler):
-              def do_POST(self):
-                  length = int(self.headers.get('Content-Length', 0))
-                  body = self.rfile.read(length)
-                  resp = {"id":"chatcmpl-mock","object":"chat.completion","model":"mock",
-                          "choices":[{"index":0,"message":{"role":"assistant","content":RESPONSE},"finish_reason":"stop"}]}
-                  self.send_response(200)
-                  self.send_header("Content-Type","application/json")
-                  self.end_headers()
-                  self.wfile.write(json.dumps(resp).encode())
-              def do_GET(self):
-                  if self.path == "/v1/models":
-                      resp = {"object":"list","data":[{"id":"mock-model","object":"model"}]}
-                      self.send_response(200)
-                      self.send_header("Content-Type","application/json")
-                      self.end_headers()
-                      self.wfile.write(json.dumps(resp).encode())
-                  elif self.path == "/health":
-                      self.send_response(200); self.end_headers()
-                  else:
-                      self.send_response(404); self.end_headers()
-              def log_message(self, *args): pass
-          http.server.HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
-          MOCKEOF
-          # Start primary mock backend on 9999, fallback on 9998
-          python3 /tmp/litellm-test/mock-backend/server.py 9999 primary-ok &
-          MOCK_PID1=$!
-          python3 /tmp/litellm-test/mock-backend/server.py 9998 fallback-ok &
-          MOCK_PID2=$!
-          sleep 1
-          # Create LiteLLM config that routes scarlix-test → primary, fallback → fallback
-          cat > /tmp/litellm-test/config.yaml << LITELLMEOF
-          model_list:
-            - model_name: scarlix-test
-              litellm_params:
-                model: openai/mock-model
-                api_base: http://host.docker.internal:9999/v1
-                api_key: not-needed
-            - model_name: scarlix-test-fallback
-              litellm_params:
-                model: openai/mock-model
-                api_base: http://host.docker.internal:9998/v1
-                api_key: not-needed
-          router_settings:
-            num_retries: 1
-            fallbacks:
-              - scarlix-test: ["scarlix-test-fallback"]
-          LITELLMEOF
-          # Start LiteLLM container with test config
-          docker run -d --name litellm-test -p 4002:4000 \
-            -v /tmp/litellm-test/config.yaml:/app/config.yaml \
-            -e LITELLM_MASTER_KEY=test-litellm-key \
-            --add-host=host.docker.internal:host-gateway \
-            ghcr.io/berriai/litellm:main-v1.23.9 \
-            --config /app/config.yaml --port 4000
-          # Wait for LiteLLM readiness
-          LITELLM_READY=0
-          for i in $(seq 1 30); do
-              code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:4002/health/liveliness 2>/dev/null) || code="000"
-              if [ "$code" != "000" ] && [ "$code" != "502" ]; then
-                  LITELLM_READY=1; break
-              fi
-              sleep 2
+          # v21.2 C1: Test 11 — removed stacks absent from the default
+          # assembly. The external-router routing simulation that used to
+          # live here tested a container the default install no longer
+          # ships; routing now belongs to the ScarliHQ own gateway
+          # (check_46 + the gateway Go tests, Test 12 below). What CI
+          # must pin instead: the removal itself — no stack dirs, no
+          # config generator, no removed tokens/ports wired into the
+          # default composes, installer or env template, and the agent
+          # clients no longer pointing at the removed router.
+          # Comment-only lines are stripped before scanning: historical
+          # notes may name the removed stacks, active wiring may not.
+          # Historical docs (release notes, upgrade reports) are out of
+          # scope by construction — only the files named here are scanned.
+          echo "=== Test 11: v21.2 C1 removal — removed stacks absent from default assembly ==="
+          for d in ai/ollama ai/litellm ai/smg; do
+              [ ! -e "$d" ] || { echo "FAIL: $d still present (removed from the default assembly in v21.2 C1)"; exit 1; }
           done
-          if [ "$LITELLM_READY" -ne 1 ]; then
-              echo "FAIL: LiteLLM never became ready after 60s"
-              docker logs litellm-test 2>&1 | tail -20
-              kill $MOCK_PID1 $MOCK_PID2 2>/dev/null || true
-              docker stop litellm-test 2>/dev/null; docker rm litellm-test 2>/dev/null
-              exit 1
-          fi
-          sleep 3  # extra time for model registration
-          # Test 11a: Primary routing — chat completion should return "primary-ok"
-          RESP=$(curl -sf --max-time 10 -H "Authorization: Bearer test-litellm-key" \
-            -H "Content-Type: application/json" \
-            -d '{"model":"scarlix-test","messages":[{"role":"user","content":"hi"}],"max_tokens":5}' \
-            http://127.0.0.1:4002/v1/chat/completions 2>/dev/null || echo "")
-          echo "Test 11a (primary routing): $RESP"
-          echo "$RESP" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['choices'][0]['message']['content']=='primary-ok', f'expected primary-ok, got {d[\"choices\"][0][\"message\"][\"content\"]}'; print('  PASS: primary routing OK')" || { echo 'FAIL: primary routing'; kill $MOCK_PID1 $MOCK_PID2 2>/dev/null; docker stop litellm-test 2>/dev/null; docker rm litellm-test 2>/dev/null; exit 1; }
-          # Test 11b: Fallback — kill primary, retry, should get "fallback-ok"
-          kill $MOCK_PID1 2>/dev/null || true
-          sleep 1
-          RESP=$(curl -sf --max-time 15 -H "Authorization: Bearer test-litellm-key" \
-            -H "Content-Type: application/json" \
-            -d '{"model":"scarlix-test","messages":[{"role":"user","content":"hi"}],"max_tokens":5}' \
-            http://127.0.0.1:4002/v1/chat/completions 2>/dev/null || echo "")
-          echo "Test 11b (fallback after primary down): $RESP"
-          echo "$RESP" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['choices'][0]['message']['content']=='fallback-ok', f'expected fallback-ok, got {d[\"choices\"][0][\"message\"][\"content\"]}'; print('  PASS: fallback routing OK')" || { echo 'FAIL: fallback routing'; kill $MOCK_PID1 $MOCK_PID2 2>/dev/null; docker stop litellm-test 2>/dev/null; docker rm litellm-test 2>/dev/null; exit 1; }
-          echo "  Test 11: PASS — LiteLLM routing + fallback verified end-to-end"
-          # Cleanup mock + litellm
-          kill $MOCK_PID1 $MOCK_PID2 2>/dev/null || true
-          docker stop litellm-test 2>/dev/null || true
-          docker rm litellm-test 2>/dev/null || true
+          [ ! -e files/usr/local/bin/generate-litellm-config.sh ] || { echo "FAIL: generate-litellm-config.sh still present (v21.2 C1)"; exit 1; }
+          # Default compose set: control plane + production inference tiers.
+          for f in scarlihq/docker-compose.yml ai/sglang/docker-compose.yml ai/vllm/docker-compose.yml ai/llamacpp/docker-compose.yml; do
+              [ -f "$f" ] || { echo "FAIL: default compose missing: $f"; exit 1; }
+              if grep -vE '^[[:space:]]*#' "$f" | grep -qiE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
+                  echo "FAIL: removed-stack token/port wired in default compose $f:"
+                  grep -vE '^[[:space:]]*#' "$f" | grep -niE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
+                  exit 1
+              fi
+          done
+          # Installer + env template: the removed ports must not be wired.
+          for f in install.sh .env.template; do
+              [ -f "$f" ] || { echo "FAIL: $f missing"; exit 1; }
+              if grep -vE '^[[:space:]]*#' "$f" | grep -qE '([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
+                  echo "FAIL: removed port (4000/4001/11435) wired in $f:"
+                  grep -vE '^[[:space:]]*#' "$f" | grep -nE '([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
+                  exit 1
+              fi
+          done
+          # Agent clients: config files only (historical *.md reports are
+          # not scanned) — none may point at the removed router/ports.
+          for f in agents/hermes/config.yaml agents/hermes/docker-compose.yml agents/hermes/.env.example agents/pi-bolt/config.template.json; do
+              [ -f "$f" ] || { echo "FAIL: client config missing: $f"; exit 1; }
+              if grep -vE '^[[:space:]]*#' "$f" | grep -qiE 'litellm|([^0-9]|^)(4000|4001)([^0-9]|$)'; then
+                  echo "FAIL: client config $f still points at the removed router:"
+                  grep -vE '^[[:space:]]*#' "$f" | grep -niE 'litellm|([^0-9]|^)(4000|4001)([^0-9]|$)' || true
+                  exit 1
+              fi
+          done
+          echo "  Test 11: PASS — no ai/ollama|ai/litellm|ai/smg, no generator, no removed tokens/ports in default composes, installer, env template or client configs"
 
-          # v18.8.3 P1 (P1-9): Test 12 — Production LiteLLM config validation
-          # (was: CI Test 11 used mock config → could pass while production
-          #   config had bugs. Now: validate actual ai/litellm/config.yaml:
-          #   scarlix-default exists, backend IDs present, fallback targets
-          #   exist, no self-reference, all api_base hosts are valid service names.)
-          # v18.8.5 P0 (P0-4): Validate GENERATED config, not static (was: validated
-          #   committed ai/litellm/config.yaml → could pass while production
-          #   config was stale — generator output never tested). Now: run
-          #   generate-litellm-config.sh with test models.yaml, validate output.
-          # v18.8.5 P2 (P2-1): Use .get('model_name', '<MISSING>') instead of
-          #   m['model_name'] (was: KeyError if any model entry missing
-          #   model_name field → cryptic traceback instead of clean FAIL line).
-          echo "=== Test 12: Production LiteLLM config validation (generated) ==="
-          # v18.9.1 P0: Always install python-yq in venv (was: `if ! command -v yq`
-          #   → if runner had mikefarah/yq pre-installed, it was used instead of
-          #   python-yq → `// empty` syntax fails → "model_path missing" error.
-          #   Now: always create venv with pinned python-yq + jq, export PATH.)
-          sudo apt-get install -y -qq jq
-          python -m venv /tmp/scarlix-yq-venv
-          /tmp/scarlix-yq-venv/bin/pip install --quiet "yq==3.4.3"
-          export PATH="/tmp/scarlix-yq-venv/bin:$PATH"
-          yq --version
-          # Generate LiteLLM config from models.yaml (like production does)
-          # v18.9.0 fix: Use bash heredoc instead of Python yaml.dump (was: Python
-          #   heredoc with 10-space YAML indent → yaml.dump output sometimes
-          #   incompatible with yq — now: plain bash cat with no indent)
-          printf '%s\n' 'sglang:' '  model_path: "/models/TestModel-AWQ"' 'beellama:' '  hf_file: "TestModel-Q4_K_M.gguf"' 'ollama:' '  model: "test-model:3b"' > /tmp/test-models.yaml
-          # Run the generator with test models.yaml
-          bash files/usr/local/bin/generate-litellm-config.sh /tmp/test-models.yaml /tmp/test-litellm-config.yaml
-          # Validate the GENERATED config (not the static committed one)
+          # v21.2 C1: Test 12 — scarlix.gateway/v1 config validation.
+          # There is no gateway config example/template committed yet
+          # (the schema lives in scarlihq/internal/gateway, the compose
+          # block documents the env wiring), so this test validates a
+          # synthetic example mirroring the Go Validate() contract —
+          # closed 2+1 tiers, closed engines, local-only base_urls,
+          # production models bound to a manifest_id, fallback never
+          # landing on the experimental t3 — plus negative controls
+          # proving the validator rejects the shapes the Go loader
+          # refuses. If a *gateway*.json/yaml template lands in the
+          # repo it is validated by the same rules automatically.
+          # The Go loader itself stays covered by the gateway package
+          # tests in the go-build job; this pins the config SHAPE an
+          # operator writes, which no Go test sees.
+          echo "=== Test 12: scarlix.gateway/v1 config validation (example + repo template if present) ==="
+          mkdir -p /tmp/gateway-test
+          cat > /tmp/gateway-test/config.json << 'GWEOF'
+          {
+            "schema": "scarlix.gateway/v1",
+            "tiers": {
+              "t1": {"engine": "sglang", "base_url": "http://sglang:30000"},
+              "t2": {"engine": "beellama", "base_url": "http://beellama:11438"},
+              "t3": {"engine": "infer_ssd", "experimental": true}
+            },
+            "models": [
+              {"id": "scarlix-default", "tier": "t1",
+               "backend_model": "Qwen3-14B-AWQ",
+               "manifest_id": "qwen3-14b-awq",
+               "fallback_tier": "t2",
+               "fallback_model": "Qwen3-14B-Q4_K_M.gguf",
+               "fallback_manifest_id": "qwen3-14b-gguf"}
+            ]
+          }
+          GWEOF
           python3 << 'PYEOF2'
-          import yaml, sys
-          config = yaml.safe_load(open('/tmp/test-litellm-config.yaml'))
-          errors = []
+          import copy, glob, json, re, sys
 
-          model_list = config.get('model_list', [])
-          # v18.8.5 P2 (P2-1): .get() avoids KeyError on missing model_name
-          model_names = [m.get('model_name', '<MISSING>') for m in model_list]
+          REMOVED_PORTS = {4000, 4001, 11435}
+          ENGINES = {"t1": {"sglang", "vllm"}, "t2": {"beellama", "llamacpp"},
+                     "t3": {"infer_ssd"}}
 
-          # Verify model IDs match models.yaml input (generated config must
-          # reflect the source models.yaml, not a stale committed snapshot).
-          # v18.8.6 P1-1: safe access — if scarlix-default is missing, this
-          #   previously crashed with IndexError before reaching the clean
-          #   `errors`-based FAIL below, producing an opaque traceback instead
-          #   of a clear test failure message.
-          sglang_entries = [m for m in model_list if m.get('model_name') == 'scarlix-default']
-          if not sglang_entries:
-              errors.append("scarlix-default not found in model_list (cannot verify model ID)")
-          else:
-              assert 'TestModel-AWQ' in sglang_entries[0]['litellm_params']['model'], f"expected TestModel-AWQ, got {sglang_entries[0]['litellm_params']['model']}"
-              # v18.8.6 P1-1: also assert Ollama + BeeLlama backend model IDs,
-              #   not just SGLang (was: only SGLang ID verified → silent drift
-              #   of ollama/beellama model strings could pass CI).
-              ollama_entries = [m for m in model_list if m.get('model_name') == 'scarlix-ollama']
-              if ollama_entries:
-                  assert 'test-model:3b' in ollama_entries[0]['litellm_params']['model'], f"expected test-model:3b, got {ollama_entries[0]['litellm_params']['model']}"
-              bee_entries = [m for m in model_list if m.get('model_name') == 'scarlix-beellama']
-              if bee_entries:
-                  assert 'TestModel-Q4_K_M.gguf' in bee_entries[0]['litellm_params']['model'], f"expected TestModel-Q4_K_M.gguf, got {bee_entries[0]['litellm_params']['model']}"
+          def validate(cfg):
+              """Mirror of gateway.Config.Validate() (closed shape, fail-closed)."""
+              errs = []
+              if not isinstance(cfg, dict):
+                  return ["config is not a mapping"]
+              if cfg.get("schema") != "scarlix.gateway/v1":
+                  errs.append(f"schema {cfg.get('schema')!r} is not scarlix.gateway/v1")
+              tiers = cfg.get("tiers") or {}
+              if not tiers:
+                  errs.append("config declares no tiers")
+              for name, tier in tiers.items():
+                  if name not in ENGINES:
+                      errs.append(f"tier {name!r} not in the closed 2+1 registry")
+                      continue
+                  if tier.get("engine") not in ENGINES[name]:
+                      errs.append(f"tier {name} engine {tier.get('engine')!r} not in {sorted(ENGINES[name])}")
+                  if name == "t3" and not tier.get("experimental"):
+                      errs.append("tier t3 must be declared experimental")
+                  if name != "t3" and tier.get("experimental"):
+                      errs.append(f"production tier {name} must not be experimental")
+                  url = tier.get("base_url", "")
+                  if url:
+                      m = re.fullmatch(r"http://([A-Za-z0-9_-]+(?:\.[0-9]+){3}|[A-Za-z0-9_-]+):([0-9]+)", url)
+                      if not m:
+                          errs.append(f"tier {name} base_url {url!r} is not http://<loopback|service>:<port>")
+                      elif int(m.group(2)) in REMOVED_PORTS:
+                          errs.append(f"tier {name} base_url uses removed port {m.group(2)}")
+                  elif name != "t3":
+                      errs.append(f"production tier {name} requires base_url")
+              if "t1" not in tiers and "t2" not in tiers:
+                  errs.append("at least one production tier (t1 or t2) is required")
+              models = cfg.get("models") or []
+              if not models:
+                  errs.append("config declares no models")
+              seen = set()
+              for mod in models:
+                  mid = mod.get("id", "")
+                  if not mid or mid in seen:
+                      errs.append(f"model id {mid!r} empty or duplicated")
+                  seen.add(mid)
+                  if mod.get("kind", "") not in ("", "chat", "embedding"):
+                      errs.append(f"model {mid} kind {mod.get('kind')!r} is not chat|embedding")
+                  if mod.get("tier") not in tiers:
+                      errs.append(f"model {mid} routes to undeclared tier {mod.get('tier')!r}")
+                  if not mod.get("backend_model"):
+                      errs.append(f"model {mid} requires backend_model")
+                  fb = mod.get("fallback_tier", "")
+                  if fb:
+                      if fb == "t3":
+                          errs.append(f"model {mid} fallback tier t3 is experimental")
+                      if fb not in tiers:
+                          errs.append(f"model {mid} fallback tier {fb!r} undeclared")
+                      if fb == mod.get("tier"):
+                          errs.append(f"model {mid} fallback tier equals its primary tier")
+                      if not mod.get("fallback_model"):
+                          errs.append(f"model {mid} declares fallback_tier without fallback_model")
+                  if mod.get("tier") != "t3":
+                      if not mod.get("manifest_id"):
+                          errs.append(f"production model {mid} requires manifest_id")
+                      if fb and not mod.get("fallback_manifest_id"):
+                          errs.append(f"model {mid} declares a fallback without fallback_manifest_id")
+              if re.search(r"ollama|litellm|\bsmg\b", json.dumps(cfg), re.I):
+                  errs.append("config names a removed stack (ollama/litellm/smg)")
+              return errs
 
-          # Check scarlix-default exists
-          if 'scarlix-default' not in model_names:
-              errors.append("scarlix-default model_name missing")
-
-          # Check no self-referencing fallbacks
-          fallbacks = config.get('router_settings', {}).get('fallbacks', [])
-          for fb in fallbacks:
-              for src, targets in fb.items():
-                  if src in targets:
-                      errors.append(f"self-referencing fallback: {src} -> {src}")
-                  for t in targets:
-                      if t not in model_names:
-                          errors.append(f"fallback target '{t}' not in model_list")
-
-          # Check all litellm_params have required fields
-          for m in model_list:
-              p = m.get('litellm_params', {})
-              if 'model' not in p:
-                  errors.append(f"{m.get('model_name', '<MISSING>')}: missing litellm_params.model")
-              if 'api_base' not in p:
-                  errors.append(f"{m.get('model_name', '<MISSING>')}: missing litellm_params.api_base")
-
-          # Check api_base hosts are valid service names (not llamacpp!)
-          valid_hosts = ['sglang', 'vllm', 'beellama', 'ollama-agent', 'host.docker.internal']
-          for m in model_list:
-              api_base = m.get('litellm_params', {}).get('api_base', '')
-              host = api_base.split('//')[1].split(':')[0] if '//' in api_base else ''
-              if host and host not in valid_hosts:
-                  errors.append(f"{m.get('model_name', '<MISSING>')}: api_base host '{host}' not in valid hosts {valid_hosts}")
-
-          # Check general_settings has master_key + database_url
-          gs = config.get('general_settings', {})
-          if 'master_key' not in gs:
-              errors.append("general_settings.master_key missing")
-          if 'database_url' not in gs:
-              errors.append("general_settings.database_url missing")
-          elif '/app/data/' not in gs['database_url']:
-              errors.append(f"database_url not persisted under /app/data/ (got: {gs['database_url']})")
-
+          example = json.load(open("/tmp/gateway-test/config.json"))
+          errors = validate(example)
           if errors:
-              for e in errors:
-                  print(f"  FAIL: {e}")
+              print("  FAIL: gateway example invalid:", *errors, sep="\n    ")
               sys.exit(1)
-          print(f"  PASS: generated config valid — {len(model_names)} models, fallbacks OK, hosts valid, DB persisted, model IDs match models.yaml")
+          print("  PASS: synthetic scarlix.gateway/v1 example valid (t1->t2 fallback, t3 experimental, manifest-bound)")
+
+          # Negative controls: each mutation must be refused.
+          def mutated(fn):
+              cfg = copy.deepcopy(example)
+              fn(cfg)
+              return cfg
+          controls = {
+              "wrong schema": mutated(lambda c: c.update(schema="scarlix.gateway/v2")),
+              "t3 not experimental": mutated(lambda c: c["tiers"]["t3"].update(experimental=False)),
+              "fallback onto t3": mutated(lambda c: c["models"][0].update(fallback_tier="t3")),
+              "removed port": mutated(lambda c: c["tiers"]["t1"].update(base_url="http://127.0.0.1:4001")),
+              "missing manifest_id": mutated(lambda c: c["models"][0].pop("manifest_id")),
+              "cloud base_url": mutated(lambda c: c["tiers"]["t1"].update(base_url="https://api.example.com:443")),
+          }
+          for name, cfg in controls.items():
+              if not validate(cfg):
+                  print(f"  FAIL: negative control accepted: {name}")
+                  sys.exit(1)
+          print(f"  PASS: {len(controls)} negative controls refused (schema/t3/fallback/port/manifest/cloud)")
+
+          # A committed template, if one lands, must satisfy the same shape.
+          templates = sorted(
+              f for pat in ("**/*gateway*.json", "**/*gateway*.yaml", "**/*gateway*.yml")
+              for f in glob.glob(pat, recursive=True)
+              if not f.startswith(".git/"))
+          for path in templates:
+              if path.endswith(".json"):
+                  cfg = json.load(open(path))
+              else:
+                  import yaml
+                  cfg = yaml.safe_load(open(path))
+              errors = validate(cfg)
+              if errors:
+                  print(f"  FAIL: repo gateway template {path} invalid:", *errors, sep="\n    ")
+                  sys.exit(1)
+              print(f"  PASS: repo gateway template {path} valid")
+          if not templates:
+              print("  NOTE: no committed gateway config template in repo — synthetic example only")
           PYEOF2
           echo "  Test 12: PASS"
           echo "=== ALL INTEGRATION TESTS PASSED ==="

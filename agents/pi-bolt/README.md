@@ -26,7 +26,7 @@ Pi-Bolt shares Pi's configuration directory (`~/.pi/agent`), avoiding a second i
                         │
                    existing API
                         │
-                    LiteLLM
+              ScarliHQ gateway
                         │
              ┌──────────┼──────────┐
              │          │          │
@@ -56,14 +56,14 @@ The config template is at [`config.template.json`](config.template.json). Key se
 
 | Setting | Value | Notes |
 |---------|-------|-------|
-| Provider | `openai` | OpenAI-compatible (LiteLLM gateway) |
-| Model | `scarlix-default` | LiteLLM alias (routes SGLang→Ollama→BeeLlama) |
-| Base URL | `http://127.0.0.1:4001/v1` | LiteLLM gateway (localhost-only) |
-| API Key | `${LITELLM_MASTER_KEY}` | Env var from `/etc/scarlix/.env` (never hardcoded) |
+| Provider | `openai` | OpenAI-compatible (ScarliHQ gateway, v21.2) |
+| Model | `scarlix-default` | Gateway alias (routes T1 SGLang→T2 BeeLlama) |
+| Base URL | `http://127.0.0.1:8090/v1` | ScarliHQ gateway (opt-in) (localhost-only) |
+| API Key | `${SCARLIHQ_TOKEN}` | Env var from `~/.config/scarlix/agent.env` (never hardcoded) |
 | MCP | `http://127.0.0.1:8090/mcp` | ScarliHQ MCP endpoint (JSON-RPC 2.0) |
 
 ### Security model
-- **No real secrets committed** — API key is an env var reference (`${LITELLM_MASTER_KEY}`)
+- **No real secrets committed** — API key is an env var reference (`${SCARLIHQ_TOKEN}`)
 - **localhost-only endpoints** — no inference or MCP exposed to LAN/WAN
 - **No docker.sock** — Pi-Bolt has no Docker access
 - **No NVIDIA runtime** — Pi-Bolt is a coding agent, not an inference engine

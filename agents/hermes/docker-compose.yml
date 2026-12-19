@@ -34,10 +34,10 @@ services:
       # .env to the host user that owns ./config (must be 1–65534, non-root).
       - HERMES_UID=${HERMES_UID:-10000}
       - HERMES_GID=${HERMES_GID:-10000}
-      # LiteLLM via scarlix-net. v0.22.2 renamed the env var:
+      # ScarliHQ gateway via scarlix-net (v21.2). v0.22.2 renamed the env var:
       # OPENAI_API_BASE (gone) → OPENAI_BASE_URL.
-      - OPENAI_BASE_URL=http://litellm:4000/v1
-      - OPENAI_API_KEY=${LITELLM_MASTER_KEY}
+      - OPENAI_BASE_URL=http://scarlihq:8090/v1
+      - OPENAI_API_KEY=${SCARLIHQ_PROFILE_TOKEN:-}
       # Telegram gateway: enabled by the token; the allowlist is TELEGRAM_ALLOWED_USERS
       # (comma-separated Telegram USER IDs; v0.22.2 no longer reads TELEGRAM_CHAT_ID).
       # For private chats the chat id equals the peer user id, so the existing

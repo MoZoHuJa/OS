@@ -4,16 +4,16 @@
 # Upstream reference for this schema:
 #   https://github.com/NousResearch/hermes-agent/blob/v0.22.2/website/docs/user-guide/configuration.md
 
-# ── Model: custom OpenAI-compatible endpoint (LiteLLM on scarlix-net) ──
+# ── Model: ScarliHQ own gateway (v21.2, /v1 on scarlix-net) ──
 # v0.22.2 removed the top-level `custom_provider:` block. The universal pattern
 # is now top-level `base_url` + `api_key` alongside `provider`/`model`; with
 # `base_url` set, Hermes calls that endpoint directly. `${OPENAI_API_KEY}`
 # interpolates from the container environment (docker-compose.yml sets it to
-# the LiteLLM master key) — env expansion of `${VAR}` in config.yaml is
+# the Hermes profile key) — env expansion of `${VAR}` in config.yaml is
 # supported upstream (hermes_cli.config._expand_env_vars).
 provider: custom
-model: qwen3.6:14b
-base_url: http://litellm:4000/v1
+model: scarlix-default
+base_url: http://scarlihq:8090/v1
 api_key: ${OPENAI_API_KEY}
 
 # ── Memory ──

@@ -28,10 +28,13 @@
 #      itself a finding (the classification is the contract).
 #
 # AI LOCAL MODEL AGENT (--ai-summary): after the audit, the report is POSTed
-# to the LOCAL Ollama tier (loopback, no ambient proxy — the airt lesson
-# applied) for triage: the model prioritizes the findings and proposes the
-# maintenance order. ADVISORY ONLY — "LLM navrhuje, politika rozhoduje":
-# the summary lands next to the report, nothing in the tree is touched.
+# to the ScarliHQ gateway (v21.2: opt-in /v1/chat/completions on loopback
+# 127.0.0.1:8090, per-profile key from the environment, no ambient proxy —
+# the airt lesson applied) for triage: the model prioritizes the findings
+# and proposes the maintenance order. ADVISORY ONLY — "LLM navrhuje,
+# politika rozhoduje": the summary lands next to the report, nothing in
+# the tree is touched. Gateway disabled / no key / budget exhausted →
+# fail-soft warning, the audit report stands on its own.
 #
 # Exit codes: 0 = clean, 1 = findings (CI-gate friendly), 2 = usage error.
 #
@@ -48,15 +51,21 @@ $SCRIPT_NAME $VERSION_MARKER — SCARLIX OS stale-tree audit
 
   --root DIR     the tree to audit (default: /opt/scarlix or \$PWD when it
                  looks like a checkout — a git repo wins, mtimes otherwise)
-  --ai-summary   additionally POST the report to the local Ollama tier for
-                 an advisory triage (loopback-only, no ambient proxy)
+  --ai-summary   additionally POST the report to the ScarliHQ gateway
+                 (/v1/chat/completions, loopback-only, no ambient proxy)
+                 for an advisory triage; needs a per-profile key in
+                 SCARLIX_STALE_AUDIT_GATEWAY_KEY (gateway is opt-in)
   --quiet        suppress the report on stdout (the file is still written)
   -h | --help    this help
 
 Environment:
   SCARLIX_STALE_AUDIT_LOG_DIR        default /var/log/scarlix/stale-audit
-  SCARLIX_STALE_AUDIT_OLLAMA_URL     default http://127.0.0.1:11435
-  SCARLIX_STALE_AUDIT_OLLAMA_MODEL   default qwen2.5:3b
+  SCARLIX_STALE_AUDIT_GATEWAY_URL    default http://127.0.0.1:8090
+                                     (loopback only — the per-profile
+                                     key is never sent off-host)
+  SCARLIX_STALE_AUDIT_GATEWAY_KEY    per-profile gateway key (no default;
+                                     --ai-summary is skipped without it)
+  SCARLIX_STALE_AUDIT_GATEWAY_MODEL  default scarlix-default
   SCARLIX_STALE_AUDIT_PIN_ALLOWLIST  default <root>/docker/image-pin-allowlist.conf
                                      — the :latest exception registry
                                      (image|reason|review-by YYYY-MM-DD);
@@ -111,8 +120,9 @@ ROOT=""
 AI_SUMMARY=0
 QUIET=0
 LOG_DIR="${SCARLIX_STALE_AUDIT_LOG_DIR:-/var/log/scarlix/stale-audit}"
-OLLAMA_URL="${SCARLIX_STALE_AUDIT_OLLAMA_URL:-http://127.0.0.1:11435}"
-OLLAMA_MODEL="${SCARLIX_STALE_AUDIT_OLLAMA_MODEL:-qwen2.5:3b}"
+GATEWAY_URL="${SCARLIX_STALE_AUDIT_GATEWAY_URL:-http://127.0.0.1:8090}"
+GATEWAY_KEY="${SCARLIX_STALE_AUDIT_GATEWAY_KEY:-}"
+GATEWAY_MODEL="${SCARLIX_STALE_AUDIT_GATEWAY_MODEL:-scarlix-default}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -383,51 +393,93 @@ fi
 if [ "$AI_SUMMARY" -eq 1 ]; then
   PROMPT='You are the SCARLIX OS maintenance triage agent. Below is a stale-tree audit report. Prioritize the findings (which blocks release integrity, which is hygiene), propose a concrete remediation order with effort estimates, and name any finding that needs a human security decision. Be concise: a table plus a short "do first / do next" list. You ADVISE — no action is taken automatically.'
 
-  if command -v curl >/dev/null 2>&1; then
-    # jq-free JSON assembly via python when present, else a raw --data payload
+  # v21.2: the gateway is opt-in and keyed per profile. Every failure of
+  # this advisory layer is fail-soft (warning only, exit code untouched):
+  # no key, a non-loopback URL, gateway disabled (404), key refused
+  # (401/403), budget exhausted (429) or ScarliHQ unreachable.
+  GATEWAY_URL="${GATEWAY_URL%/}"
+  case "$GATEWAY_URL" in
+    http://127.0.0.1|http://127.0.0.1:*|http://\[::1\]|http://\[::1\]:*)
+      ;;
+    *)
+      printf 'WARNING: AI triage skipped (SCARLIX_STALE_AUDIT_GATEWAY_URL=%s is not loopback — the per-profile key is never sent off-host) — the audit report stands on its own\n' "$GATEWAY_URL" >&2
+      GATEWAY_URL=""
+      ;;
+  esac
+
+  if [ -z "$GATEWAY_URL" ]; then
+    : # warning already printed above
+  elif [ -z "$GATEWAY_KEY" ]; then
+    printf 'WARNING: AI triage unavailable (SCARLIX_STALE_AUDIT_GATEWAY_KEY not set — a per-profile gateway key is required, the gateway is opt-in) — the audit report stands on its own\n' >&2
+  elif ! command -v curl >/dev/null 2>&1; then
+    printf 'WARNING: curl unavailable — AI triage skipped (the audit report stands on its own)\n' >&2
+  else
+    # OpenAI-shaped payload; max_tokens bounds the gateway budget reserve.
+    # jq-free JSON assembly via python when present, else a raw --data payload.
     if command -v python3 >/dev/null 2>&1; then
-      PAYLOAD="$(python3 - "$OLLAMA_MODEL" "$PROMPT" "$REPORT_TMP" <<'PY'
+      PAYLOAD="$(python3 - "$GATEWAY_MODEL" "$PROMPT" "$REPORT_TMP" <<'PY'
 import json, sys
 model, prompt, path = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(path, encoding="utf-8") as fh:
     report = fh.read()
-print(json.dumps({"model": model, "prompt": prompt + "\n\n---\n" + report, "stream": False}))
+print(json.dumps({
+    "model": model,
+    "messages": [{"role": "user", "content": prompt + "\n\n---\n" + report}],
+    "stream": False,
+    "max_tokens": 2048,
+}))
 PY
 )"
     else
-      # escape minimal JSON by hand (quotes + newlines) — good enough for a prompt
+      # escape minimal JSON by hand (backslash, quotes, newlines)
+      ESC_MODEL="$(printf '%s' "$GATEWAY_MODEL" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+      ESC_PROMPT="$(printf '%s' "$PROMPT" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
       ESC_REPORT="$(sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' "$REPORT_TMP" | awk '{printf "%s\\n", $0}')"
-      PAYLOAD="{\"model\": \"$OLLAMA_MODEL\", \"stream\": false, \"prompt\": \"${PROMPT//$'\n'/\\n}\\n\\n---\\n${ESC_REPORT}\"}"
+      PAYLOAD="{\"model\": \"$ESC_MODEL\", \"stream\": false, \"max_tokens\": 2048, \"messages\": [{\"role\": \"user\", \"content\": \"${ESC_PROMPT}\\n\\n---\\n${ESC_REPORT}\"}]}"
     fi
     AI_FILE="${REPORT_FILE:+${REPORT_FILE%.md}-ai.md}"
+    # Capture body + status code separately: an HTTP error body must never
+    # be mistaken for a triage summary (404 disabled / 401 key / 429 budget).
     if RESP="$(curl -sS --noproxy '*' --max-time 300 \
         -H 'Content-Type: application/json' \
+        -H "Authorization: Bearer $GATEWAY_KEY" \
         -d "$PAYLOAD" \
-        "$OLLAMA_URL/api/generate" 2>/dev/null)" && [ -n "$RESP" ]; then
-      SUMMARY="$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("response","(empty response)"))' 2>/dev/null || true)"
-      if [ -z "$SUMMARY" ]; then
-        SUMMARY="$RESP"
-      fi
-      if [ -n "$AI_FILE" ]; then
-        {
-          echo "# Stale-tree audit — AI triage (advisory)"
-          echo
-          echo "- model: \`$OLLAMA_MODEL\` at \`$OLLAMA_URL\` (local tier, loopback)"
-          echo
-          echo "$SUMMARY"
-          echo
-          echo "---"
-          echo "*LLM navrhuje, politika rozhoduje — this triage changes nothing by itself.*"
-        } > "$AI_FILE"
-        printf '(AI triage saved: %s)\n' "$AI_FILE" >&2
+        -w '\n%{http_code}' \
+        "$GATEWAY_URL/v1/chat/completions" 2>/dev/null)"; then
+      HTTP_CODE="${RESP##*$'\n'}"
+      BODY="${RESP%$'\n'*}"
+      if [ "$HTTP_CODE" != "200" ]; then
+        case "$HTTP_CODE" in
+          404) REASON="gateway disabled (opt-in — SCARLIHQ_GATEWAY_ENABLED is not set in ScarliHQ)" ;;
+          401|403) REASON="per-profile key refused (HTTP $HTTP_CODE — check SCARLIX_STALE_AUDIT_GATEWAY_KEY and the profile policy)" ;;
+          429) REASON="gateway budget/rate limit exhausted (HTTP 429)" ;;
+          *) REASON="gateway returned HTTP $HTTP_CODE" ;;
+        esac
+        printf 'WARNING: AI triage unavailable (%s at %s) — the audit report stands on its own\n' "$REASON" "$GATEWAY_URL" >&2
       else
-        printf '\n## AI triage (advisory)\n\n%s\n' "$SUMMARY" >&2
+        SUMMARY="$(printf '%s' "$BODY" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["choices"][0]["message"]["content"])' 2>/dev/null || true)"
+        if [ -z "$SUMMARY" ]; then
+          SUMMARY="$BODY"
+        fi
+        if [ -n "$AI_FILE" ]; then
+          {
+            echo "# Stale-tree audit — AI triage (advisory)"
+            echo
+            echo "- model: \`$GATEWAY_MODEL\` via ScarliHQ gateway at \`$GATEWAY_URL\` (loopback, per-profile key)"
+            echo
+            echo "$SUMMARY"
+            echo
+            echo "---"
+            echo "*LLM navrhuje, politika rozhoduje — this triage changes nothing by itself.*"
+          } > "$AI_FILE"
+          printf '(AI triage saved: %s)\n' "$AI_FILE" >&2
+        else
+          printf '\n## AI triage (advisory)\n\n%s\n' "$SUMMARY" >&2
+        fi
       fi
     else
-      printf 'WARNING: AI triage unavailable (local Ollama at %s not reachable) — the audit report stands on its own\n' "$OLLAMA_URL" >&2
+      printf 'WARNING: AI triage unavailable (ScarliHQ gateway at %s not reachable) — the audit report stands on its own\n' "$GATEWAY_URL" >&2
     fi
-  else
-    printf 'WARNING: curl unavailable — AI triage skipped (the audit report stands on its own)\n' >&2
   fi
 fi
 
