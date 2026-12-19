@@ -146,15 +146,15 @@ func TestCollectRuntimes_RunningFalseWhenNoDocker(t *testing.T) {
 }
 
 func TestCollectRuntimes_RealDocker_Smoke(t *testing.T) {
-	// On a real Docker host, all 5 runtimes should be returned; whether
+	// On a real Docker host, all 3 runtimes should be returned; whether
 	// any are Running depends on the host (don't assert specific values —
 	// just verify the slice is well-formed).
 	if !dockerAvailable() {
 		t.Skip("docker not installed — skipping real-Docker smoke test")
 	}
 	rts := CollectRuntimes()
-	if len(rts) != 5 {
-		t.Fatalf("expected 5 runtimes; got %d", len(rts))
+	if len(rts) != 3 {
+		t.Fatalf("expected 3 runtimes; got %d", len(rts))
 	}
 	// All must marshal cleanly.
 	if _, err := json.Marshal(rts); err != nil {
