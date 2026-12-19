@@ -24,6 +24,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/gateway"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/hive"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/mcp"
@@ -44,6 +45,37 @@ import (
 // v18.0.0: injected via -ldflags "-X main.Version=$VERSION" in Dockerfile.
 // Default here matches VERSION file (used when running `go run` without ldflags).
 var Version = "20.0.1"
+
+// hiveBudget adapts the profile budget ledger to hive.Budget: the
+// owner profile's declared monthly budget is resolved through the
+// ONE authenticator; a budgeted profile without a ledger refuses
+// (fail closed, like the gateway), an unlimited profile reserves
+// nothing.
+type hiveBudget struct {
+	auth   *profiles.Authenticator
+	ledger *profiles.BudgetLedger
+}
+
+func (b hiveBudget) Reserve(profile string, estimate int64) (func(int64) error, func() error, error) {
+	noop := func(int64) error { return nil }
+	noopRelease := func() error { return nil }
+	p, decision := b.auth.Authorize(&profiles.Principal{Name: profile, IsAdmin: true}, profile, "hive.claim")
+	if decision != nil && decision.Deny != nil {
+		return nil, nil, decision.Deny
+	}
+	if p == nil || p.TokenBudget.Unlimited || p.TokenBudget.Monthly <= 0 {
+		return noop, noopRelease, nil
+	}
+	if b.ledger == nil {
+		return nil, nil, fmt.Errorf("profile %s declares a monthly token budget but no budget ledger is configured (fail closed)", profile)
+	}
+	res, err := b.ledger.Reserve(p.Name, p.TokenBudget.Monthly, estimate, time.Now().UTC())
+	if err != nil {
+		return nil, nil, err
+	}
+	return func(actual int64) error { return res.Settle(actual, "hive", time.Now().UTC()) },
+		func() error { return res.Release() }, nil
+}
 
 // parseFabricLatencyClasses parses the operator's SCARLIHQ_FABRIC_LATENCY
 // declaration ("node-a=A,node-b=B"; whitespace-tolerant; malformed entries
@@ -876,6 +908,7 @@ func main() {
 	// opt-in backends behind interfaces, none runs by default.
 	// Sensitive records wait for approval; recall refuses by name
 	// when no backend is configured.
+	var memSvc *memory.Service
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_ENABLED")), "true") {
 		vaultDir := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_VAULT"))
 		if vaultDir == "" {
@@ -918,11 +951,53 @@ func main() {
 		if qmdBin := strings.TrimSpace(os.Getenv("SCARLIHQ_MEMORY_QMD_BIN")); qmdBin != "" {
 			svc.Lexical = &memory.QmdSearcher{Bin: qmdBin, VaultDir: vaultDir}
 		}
+		memSvc = svc
 		memHandler := &memory.Handler{Svc: svc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
 		memHandler.RegisterRoutes(mux)
 		log.Printf("Memory enabled (ScarliNote UI /scarlinote, /api/memory/records|recall|approve|forget|capture|consolidate|index|export — vault %s, index=%v embedder=%v qmd=%v; sensitive records pending approval, per-profile isolation, audit without content)", vaultDir, svc.Index != nil, svc.Embedder != nil, svc.Lexical != nil)
 	} else {
 		log.Printf("Memory core disabled; set SCARLIHQ_MEMORY_ENABLED=true + SCARLIHQ_MEMORY_VAULT=<path> to enable (/api/memory/* — v21.3 slice A)")
+	}
+
+	// v21.3 slice D (roadmap §3.3, decisions 1C/9B): Hive coordination
+	// over the own Agent Kernel identity — opt-in like every surface.
+	// Disabled (default), /api/hive/* does not exist. Enabled requires
+	// the state file path (agent registry + task history, 0600).
+	// Agents hold scoped hive tokens only, never the household/admin
+	// token; delegation approval is deterministic policy; shared
+	// memory goes through the Memory service above when enabled
+	// (owner-profile scope, never admin), and budgeted tasks reserve
+	// through the same profile budget ledger as chat/gateway.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_HIVE_ENABLED")), "true") {
+		stateFile := strings.TrimSpace(os.Getenv("SCARLIHQ_HIVE_FILE"))
+		if stateFile == "" {
+			log.Fatal("hive enabled but SCARLIHQ_HIVE_FILE is missing (path to the hive state file — the agent registry, never guessed)")
+		}
+		hiveSvc := &hive.Service{
+			StatePath: stateFile,
+			Audit: func(a hive.AuditRecord) {
+				log.Printf("AUDIT hive actor=%s action=%s agent=%s task=%s capability=%s outcome=%s", a.Actor, a.Action, a.AgentID, a.TaskID, a.Capability, a.Outcome)
+			},
+		}
+		if memSvc != nil {
+			hiveSvc.Memory = memSvc
+		}
+		hiveLedger := apiHandler.BudgetLedger()
+		if hiveLedger == nil {
+			if ledgerPath := strings.TrimSpace(os.Getenv("SCARLIHQ_HIVE_BUDGET_LEDGER")); ledgerPath != "" {
+				ledger, lerr := profiles.NewBudgetLedger(ledgerPath)
+				if lerr != nil {
+					log.Fatalf("hive budget ledger initialization failed: %v (never run on a tampered usage ledger)", lerr)
+				}
+				hiveLedger = ledger
+			}
+		}
+		hiveSvc.Budget = hiveBudget{auth: apiHandler.Authenticator(), ledger: hiveLedger}
+		hiveHandler := &hive.Handler{Svc: hiveSvc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
+		hiveHandler.RegisterRoutes(mux)
+		log.Printf("Hive enabled (/api/hive/agents|tasks|delegate|inbox|memory — state %s, memory=%v; scoped agent tokens, deterministic approval gate, audit without content)", stateFile, memSvc != nil)
+	} else {
+		log.Printf("Hive disabled; set SCARLIHQ_HIVE_ENABLED=true + SCARLIHQ_HIVE_FILE=<path> to enable (/api/hive/* — v21.3 slice D)")
 	}
 
 	apiHandler.RegisterRoutes(mux)

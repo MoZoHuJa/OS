@@ -102,6 +102,13 @@ services:
       #   - SCARLIHQ_MEMORY_QDRANT_URL=http://qdrant:6333
       #   - SCARLIHQ_MEMORY_EMBED_MODEL=scarlix-embed
       #   - SCARLIHQ_MEMORY_QMD_BIN=/usr/local/bin/qmd
+      # v21.3 slice D — OPT-IN Hive coordination over the own Agent
+      # Kernel identity. Uncomment to enable /api/hive/* (scoped
+      # agent tokens, deterministic delegation approval, shared
+      # memory through the Memory service when enabled).
+      #   - SCARLIHQ_HIVE_ENABLED=true
+      #   - SCARLIHQ_HIVE_FILE=/var/lib/scarlihq-hive/hive.json
+      #   - SCARLIHQ_HIVE_BUDGET_LEDGER=/var/lib/scarlihq-budget/token-budget.json
       # v19.3.2 — OPT-IN compute lifecycle (F-04 closure). Uncomment BOTH the
       # two volumes below AND these env vars to enable /api/compute/start|stop.
       # Prerequisites (in order):
