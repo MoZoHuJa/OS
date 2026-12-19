@@ -5835,7 +5835,7 @@ check_48_removal_v21_2() {
         fail "Go enumeration still carries a removed ollama symbol ($hits hit(s), v21.2 C2a)"
         return
     fi
-# C2b: current-state docs must not offer the removed endpoints.
+    # C2b: current-state docs must not offer the removed endpoints.
     # Historical snapshots (bannered), release notes and the migration
     # guide are not scanned; removal notes naming the old ports in a
     # removed/migration context are allowed.
