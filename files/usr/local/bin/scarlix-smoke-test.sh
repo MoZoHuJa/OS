@@ -181,7 +181,7 @@ check_01_bash_syntax() {
 }
 
 # ===========================================================================
-# Check 2 — shellcheck -S warning on the 10 CI-checked scripts
+# Check 2 — shellcheck -S warning on the 9 CI-checked scripts
 # ===========================================================================
 check_02_shellcheck() {
     echo "--- [02] shellcheck -S warning on CI-checked scripts ---"
@@ -194,7 +194,6 @@ check_02_shellcheck() {
         "files/usr/local/bin/download-models.sh"
         "files/usr/local/bin/scarlix-host-bridge"
         "files/usr/local/bin/generate-sha256sums.sh"
-        "files/usr/local/bin/generate-litellm-config.sh"
         "files/etc/systemd/system/generate-env.sh"
     )
     if ! has_tool shellcheck; then
@@ -225,7 +224,7 @@ check_02_shellcheck() {
 # Check 3 — YAML validation (python3 + yaml.safe_load)
 # ===========================================================================
 check_03_yaml() {
-    echo "--- [03] YAML validation on docker-compose.yml + ai/smg/config.yaml ---"
+    echo "--- [03] YAML validation on docker-compose.yml ---"
     if ! has_tool python3; then
         warn "python3 not installed — skipping YAML validation"
         return
@@ -240,9 +239,6 @@ check_03_yaml() {
         files+=("$f")
     done < <(find "$REPO_DIR" -name 'docker-compose.yml' -not -path '*/.git/*')
     shopt -u nullglob
-    if [[ -f "$REPO_DIR/ai/smg/config.yaml" ]]; then
-        files+=("$REPO_DIR/ai/smg/config.yaml")
-    fi
     if [[ ${#files[@]} -eq 0 ]]; then
         fail "no YAML files found to validate"
         return
@@ -543,18 +539,18 @@ check_07_registry() {
     #   master-ubuntu-24.04 tag — compose re-pinned to the rolling tag name +
     #   same digest (identical content), and the guard list below now covers
     #   EVERY digest-pinned image in active compose files.
+    # v21.2 C1: ai/ollama, ai/litellm and ai/smg are gone from the default
+    # stack, so their registry blocks left with them (check_48 pins absence).
     local -a pins=(
         "dockerhub|lmsysorg/sglang|v0.4.9.post6-cu128-b200|"
         "dockerhub|fedirz/faster-whisper-server|sha-307e23f-cuda|"
         "dockerhub|coollabsio/coolify|4.3.1|sha256:c054910edd0b4f56de17bacfbe2a501e06ccdfdb4df2e284ca09d49916c7cf32"
         "dockerhub|lizardbyte/sunshine|master-ubuntu-24.04|sha256:5c790c79df9b680a1c57e3454ed829c09f405eafbafe205675d832e4420aba7b"
         "dockerhub|crowdsecurity/crowdsec|v1.8.1|sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a"
-        "dockerhub|ollama/ollama|0.40.7|sha256:2e6cc92ffa43b4b1a2e70e315407e00ac97ec125afc71277d73c7efe01c4f31b"
         "dockerhub|headscale/headscale|0.26.0|sha256:7e6439473c299cde05ff9215fe4e2ae9d83361504876fac0eb8e10f55128838d"
         "dockerhub|gitea/gitea|28.2|"
         "dockerhub|library/nextcloud|30|"
         "dockerhub|nousresearch/hermes-agent|v0.22.2|sha256:36099926da316742423544e055d4734777105ffe6341873af5459b957d0c2919"
-        "ghcr|berriai/litellm|main-v1.23.9|"
         "ghcr|openlit/openlit|1.5.0|"
         "ghcr|ggml-org/llama.cpp||sha256:6d607629e3dd5e85f45c43d1494648126cb3f93f2122c9cd53f43242c94cde14"
         "ghcr|pumpkin-mc/pumpkin||sha256:61fd9494f96d58b46b14edd8336c1e5d9aa41f40e973ab3b61474e05e7feef39"
@@ -571,22 +567,23 @@ check_07_registry() {
 }
 
 # ===========================================================================
-# Check 8 — No 'ollama-main' in active (non-comment) smg config lines
-# ===========================================================================
-check_08_ollama_main() {
-    echo "--- [08] No 'ollama-main' in active ai/smg/config.yaml lines ---"
-    local cfg="$REPO_DIR/ai/smg/config.yaml"
+# Check 8 — models.yaml carries no removed-stack sections/tokens in active lines (v21.2 C1)
+check_08_no_removed_stack_sections() {
+    echo "--- [08] models.yaml removed-stack absence (v21.2 C1) ---"
+    local cfg="$REPO_DIR/models.yaml"
     if [[ ! -f "$cfg" ]]; then
-        fail "ai/smg/config.yaml not found"
+        fail "models.yaml not found"
         return
     fi
-    # Strip comment-only lines, then look for the dead hostname token.
+    # Strip comment-only lines (historical notes may name the removed
+    # stacks), then look for removed tokens or ports in active wiring.
     local hits
-    hits=$(grep -vE '^[[:space:]]*#' "$cfg" | grep -c 'ollama-main' || true)
+    hits=$(grep -vE '^[[:space:]]*#' "$cfg" | grep -ciE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true)
     if [[ "$hits" -eq 0 ]]; then
-        pass "no 'ollama-main' token in active config lines"
+        pass "no removed-stack token/port in active models.yaml lines"
     else
-        fail "found 'ollama-main' in $hits active (non-comment) line(s) of ai/smg/config.yaml"
+        fail "found $hits active (non-comment) removed-stack line(s) in models.yaml (v21.2 C1)"
+        return
     fi
 }
 
@@ -2527,7 +2524,7 @@ check_29_ai_runtime_adapters() {
         return
     fi
     if ! grep -q '/api/tags' "$prober"; then
-        fail "the prober must ask ollama on /api/tags (the documented health surface — its healthcheck is 'ollama list')"
+        fail "the prober must ask ollama on /api/tags (the CF-2 documented health surface for that provider)"
         return
     fi
 
@@ -3606,7 +3603,7 @@ check_34_trust_enumeration_profiles_enforcement_stale_automation() {
     phantom_hits=$(sed -E 's/#.*$//' "$models_yaml" | grep -vE '^[[:space:]]*$' | grep -c 'qwen3\.6' || true)
     phantom_hits=$((phantom_hits + $(cat "$REPO_DIR/profiles/hugo.yaml" "$REPO_DIR/profiles/mon.yaml" "$REPO_DIR/profiles/xox.yaml" 2>/dev/null | grep -c 'qwen3\.6' || true)))
     if [[ "$phantom_hits" -gt 0 ]]; then
-        fail "the phantom qwen3.6:14b identifier must be gone from ACTIVE config lines (one canonical Ollama id: qwen2.5:3b — what install.sh actually pulls; comments documenting the removal are honest history)"
+        fail "the phantom qwen3.6:14b identifier must be gone from ACTIVE config lines (the v15.6.6 canonical starter id qwen2.5:3b left the default assembly in v21.2 C1; comments documenting the removal are honest history)"
         return
     fi
 
@@ -5765,6 +5762,71 @@ check_47_manifests_v21_2() {
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
 # Do NOT hardcode the check count in documentation; read it from the output.
+# ===========================================================================
+# Check 48 — v21.2 removal absence: removed stacks are gone from the
+# default assembly, installer, env template and agent clients (C1).
+# Comment-only lines are stripped before scanning: historical notes may
+# name the removed stacks, active wiring may not.
+check_48_removal_v21_2() {
+    echo "--- [48] v21.2 removal absence (ai/ollama|ai/litellm|ai/smg, generator, tokens/ports) ---"
+    local bad=0
+    local d
+    for d in ai/ollama ai/litellm ai/smg; do
+        if [[ -e "$REPO_DIR/$d" ]]; then
+            fail "removed stack dir still present: $d (v21.2 C1)"
+            bad=1
+        fi
+    done
+    if [[ -e "$REPO_DIR/files/usr/local/bin/generate-litellm-config.sh" ]]; then
+        fail "generate-litellm-config.sh still present (v21.2 C1)"
+        bad=1
+    fi
+    local f
+    # Default compose set: control plane + production inference tiers.
+    for f in scarlihq/docker-compose.yml ai/sglang/docker-compose.yml ai/vllm/docker-compose.yml ai/llamacpp/docker-compose.yml; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "default compose missing: $f"
+            bad=1
+            continue
+        fi
+        if grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -qiE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
+            fail "removed-stack token/port wired in default compose $f"
+            grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -niE '\b(ollama|litellm|smg)\b|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
+            bad=1
+        fi
+    done
+    # Installer + env template: the removed ports must not be wired.
+    for f in files/usr/local/bin/scarlix-install .env.template; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "installer/env-template file missing: $f"
+            bad=1
+            continue
+        fi
+        if grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -qE '([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
+            fail "removed port (4000/4001/11435) wired in $f"
+            grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -nE '([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
+            bad=1
+        fi
+    done
+    # Agent clients: config files only (historical *.md reports are
+    # not scanned) — none may point at the removed router/ports.
+    for f in agents/hermes/config.yaml agents/hermes/.env.example agents/pi-built/config.template.json; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "agent client config missing: $f"
+            bad=1
+            continue
+        fi
+        if grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -qE 'litellm|ollama|smg|([^0-9]|^)(4000|4001|11435)([^0-9]|$)'; then
+            fail "removed-stack token/port wired in agent client config $f"
+            grep -vE '^[[:space:]]*#' "$REPO_DIR/$f" | grep -nE 'litellm|ollama|smg|([^0-9]|^)(4000|4001|11435)([^0-9]|$)' || true
+            bad=1
+        fi
+    done
+    if [[ "$bad" -eq 0 ]]; then
+        pass "no ai/ollama|ai/litellm|ai/smg, no generator, no removed tokens/ports in default composes, installer, env template or client configs"
+    fi
+}
+
 SMOKE_CHECKS=(
     check_01_bash_syntax
     check_02_shellcheck
@@ -5773,7 +5835,7 @@ SMOKE_CHECKS=(
     check_05_version
     check_06_go_module
     check_07_registry
-    check_08_ollama_main
+    check_08_no_removed_stack_sections
     check_09_docs_v12
     check_10_vllm_trust_p0
     check_11_single_gpu_adaptation
@@ -5813,6 +5875,7 @@ SMOKE_CHECKS=(
     check_45_host_inventory_v21_0
     check_46_gateway_v21_2
     check_47_manifests_v21_2
+    check_48_removal_v21_2
 )
 
 run_check() {
