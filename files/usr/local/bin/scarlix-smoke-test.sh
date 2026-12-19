@@ -5997,6 +5997,30 @@ check_52_hive_v21_3() {
     pass "v21.3 Hive: opt-in registry + delegation, scoped tokens, approval gate, closed capabilities"
 }
 
+# check_53 — v21.1 slice A Arch ISO Alpha profile: archiso skeleton.
+# Arch-only repositories, no EndeavourOS/AUR/calamares in the image;
+# report-only first-run. Validation only — the ISO is not built here.
+check_53_iso_profile_v21_1() {
+    echo "--- [53] v21.1 Arch ISO profile (validation only, ISO not built)"
+    local f
+    for f in iso/profiledef.sh \
+             iso/packages.x86_64 \
+             iso/pacman.conf \
+             iso/grub/grub.cfg \
+             iso/validate-profile.sh \
+             iso/airootfs/usr/local/bin/scarlix-first-run; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "iso profile file missing: $f (v21.1 slice A)"
+            return
+        fi
+    done
+    if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
+        fail "iso profile validation failed (v21.1 slice A)"
+        return
+    fi
+    pass "v21.1 ISO profile: archiso skeleton, Arch-only repos, report-only first-run"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6054,6 +6078,7 @@ SMOKE_CHECKS=(
     check_50_memory_pipeline_v21_3
     check_51_scarlinote_v21_3
     check_52_hive_v21_3
+    check_53_iso_profile_v21_1
 )
 
 run_check() {
