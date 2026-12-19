@@ -1,24 +1,29 @@
 # SCARLIX OS v20.0.1 — Agent Architecture
 
-> Note (v20.0.1): version header aligned with `VERSION`. The architecture
-> summary below was last fully reviewed for v19.2.9; for the current
-> control-plane state see `docs/RELEASE_NOTES_v20.0.0.md` and
-> `docs/OPERATOR_RUNBOOK_v20.0.0.md`.
+> Note (v20.0.1): version header aligned with `VERSION`. The inference
+> stack below was updated for v21.2 (2+1 tiers + own ScarliHQ gateway;
+> Ollama/LiteLLM/SMG removed from the default stack — migration:
+> `docs/MIGRATION-v21.2-gateway.md`); the rest of the summary was last
+> fully reviewed for v19.2.9. For the current control-plane state see
+> `docs/RELEASE_NOTES_v20.0.0.md` and `docs/OPERATOR_RUNBOOK_v20.0.0.md`.
 
 ## Inference Stack
 
 | Tier | Engine | Port | GPU | Use Case |
 |------|--------|------|-----|----------|
-| 1 | SGLang v0.4.9.post6-cu128-b200 (`--disable-flashinfer`) | 30000 | GPU 0 | Agents, RadixAttention, default (Qwen3-14B-AWQ) |
-| 2 | vLLM v0.8.5 | 8089 | GPU 1 (TP=1) | High throughput, experimental (`.experimental` flag only) |
-| 3 | BeeLlama (llama.cpp, CPU) | 11438 | CPU | Offline fallback, GGUF Q4_K_M |
-| Fallback | Ollama | 11435 | CPU | Starter model qwen2.5:3b (auto-downloaded) |
+| T1 | SGLang v0.4.9.post6-cu128-b200 (`--disable-flashinfer`) | 30000 | GPU 0 | Agents, RadixAttention, default (Qwen3-14B-AWQ) |
+| T1 (profile) | vLLM v0.8.5 | 8089 | GPU 1 (TP=1) | Alternative T1 profile, high throughput, experimental (`.experimental` flag only) |
+| T2 | BeeLlama (llama.cpp, CPU) | 11438 | CPU | Offline fallback, GGUF Q4_K_M |
+| T3 | InferSSD | — | SSD | **Experimental only** — registered in the gateway config, production routing refuses it |
+| Gateway | ScarliHQ own OpenAI gateway (`/v1`) | 8090 | — | Opt-in (`SCARLIHQ_GATEWAY_ENABLED` + `scarlix.gateway/v1` config), per-profile keys, alias `scarlix-default`, failover T1 → T2 before first byte |
 
 > **v19.0.2:** SGLang bumped v0.4.4 → v0.4.6.post1 (Qwen3 arch support) and vLLM
 > v0.8.0 → v0.8.5 in v18.9.6/v0.8.5. BeeLlama is the llama.cpp CPU tier (renamed
 > from `llamacpp` in v18.5). Service names on `scarlix-net`: `sglang`, `vllm`,
-> `beellama`, `ollama-agent` — NOT `ollama-main`/`llamacpp` (those were removed
-> in v19.0.2 P0-6 as dead config references).
+> `beellama`, `scarlihq` (gateway `/v1` on :8090, opt-in). Ollama
+> (`ollama-agent`, :11435), LiteLLM (:4001) and SMG (:4000) were removed
+> from the default stack in v21.2 — historical references only; migration:
+> `docs/MIGRATION-v21.2-gateway.md`.
 
 All inference endpoints bound to 127.0.0.1 (localhost only).
 
