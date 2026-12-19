@@ -5721,6 +5721,46 @@ check_46_gateway_v21_2() {
     pass "v21.2 gateway: opt-in /v1, per-profile keys, reserve/settle budget, audit without prompts, t3 refused, no cloud fallback"
 }
 
+# check_47 — v21.2 slice B manifests: production-eligible schema
+# (source/license/files[]/resources), per-file byte verification via
+# the operator CLI, and the gateway gate (unverified production
+# models neither offered nor routed).
+check_47_manifests_v21_2() {
+    echo "--- [47] v21.2 manifests: production schema, per-file verify CLI, gateway gate"
+    local mm_src="$REPO_DIR/scarlihq/internal/modelmeta/manifest.go"
+    local vf_src="$REPO_DIR/scarlihq/internal/modelmeta/verify.go"
+    local gw_src="$REPO_DIR/scarlihq/internal/gateway/gateway.go"
+    local cli_src="$REPO_DIR/scarlihq/cmd/scarlix-inventory/main.go"
+    local tmpl="$REPO_DIR/models.d/qwen3-14b-awq.manifest.yaml.template"
+    for f in "$mm_src" "$vf_src" "$gw_src" "$cli_src" "$tmpl"; do
+        if [[ ! -f "$f" ]]; then
+            fail "v21.2 manifest source missing: $f"
+            return
+        fi
+    done
+    if ! grep -q 'ProductionReasons' "$mm_src" || ! grep -q 'files\[\] inventory is required for production' "$mm_src"; then
+        fail "production manifest must require source/license/files[]/resources (v21.2 slice B)"
+        return
+    fi
+    if ! grep -q 'verifyFiles' "$vf_src" || ! grep -q 'ProductionManifestGate' "$vf_src"; then
+        fail "per-file verification + production gate must exist (v21.2 slice B)"
+        return
+    fi
+    if ! grep -q 'verify-manifests' "$cli_src"; then
+        fail "scarlix-inventory --verify-manifests operator door must exist (v21.2 slice B)"
+        return
+    fi
+    if ! grep -q 'model_manifest_unverified' "$gw_src" || ! grep -q 'manifest_id' "$gw_src"; then
+        fail "gateway must refuse unverified production models by manifest_id (v21.2 slice B)"
+        return
+    fi
+    if grep -qE 'sha256: "[0-9a-f]{64}"' "$tmpl"; then
+        fail "manifest template must not carry invented hashes (placeholders only)"
+        return
+    fi
+    pass "v21.2 manifests: production schema, per-file verify CLI, gateway gate fail-closed, template without invented hashes"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -5772,6 +5812,7 @@ SMOKE_CHECKS=(
     check_44_joined_lifecycle_v21_0
     check_45_host_inventory_v21_0
     check_46_gateway_v21_2
+    check_47_manifests_v21_2
 )
 
 run_check() {
