@@ -12,8 +12,8 @@
 # Verified AI path:
 #   Tier-1: SGLang (GPU0, agents, RadixAttention, --disable-flashinfer)
 #   Tier-2: vLLM (GPU1, TP=1, Multi-LoRA) — only if /etc/scarlix/.experimental
-#   Tier-4: BeeLlama.cpp / llama.cpp (CPU, offline, q4_0 KV cache)
-#   Fallback: Ollama (starter model qwen2.5:3b auto-downloaded by install.sh)
+#   Tier-2: BeeLlama.cpp / llama.cpp (CPU, offline, q4_0 KV cache)
+#   Gateway: ScarliHQ own /v1 gateway (v21.2, opt-in) routes T1 -> T2
 
 # === Tier-1: SGLang (DEFAULT, GPU 0) ===
 # Edit model_path to use ANY HuggingFace safetensors model.
@@ -63,7 +63,7 @@ vllm:
   #   SECURITY: only enable with TRUSTED model sources (verified HF repos).
   trust_remote_code: false
 
-# === Tier-4: BeeLlama.cpp / llama.cpp (DEFAULT, CPU offline) ===
+# === Tier-2: BeeLlama.cpp / llama.cpp (DEFAULT, CPU offline) ===
 # v17.5: Uses official llama.cpp image (not BeeLlama fork — was unverified).
 # KVarN flags are BeeLlama-specific; official image uses q4_0 (similar benefit).
 beellama:
@@ -75,19 +75,6 @@ beellama:
   threads: 16
   cache_type_k: "q4_0"  # v17.5: q4_0 (official llama.cpp), not kvarn4 (BeeLlama fork)
   cache_type_v: "q4_0"
-
-# === Fallback: Ollama (starter model auto-downloaded by install.sh) ===
-# install.sh pulls qwen2.5:3b (~2GB) so Ollama fallback works immediately.
-# v19.6.6 (KPK-19.6.5-P3-06): qwen2.5:3b is THE canonical Ollama identifier
-# (one id per provider — the old "qwen3.6:14b" guidance was a phantom tag,
-# the same phantom v17.9.5 caught in the GGUF file name). The PRODUCTION
-# tier is SGLang's Qwen3-14B-AWQ (Tier-1 above); for a bigger CPU fallback
-# the operator pulls a REAL tag explicitly and sets ollama.model — the
-# profiles' token_budget.model references this canonical id (qwen2.5:3b).
-ollama:
-  model: "qwen2.5:3b"  # Starter model (auto-downloaded) — the canonical Ollama id
-  keep_alive: "15m"
-  num_parallel: 2
 
 # === ComfyUI (creative mode, GPU 0) ===
 comfyui:
