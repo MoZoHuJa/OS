@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# ScarLiXoS Btrfs snapshot rollback (v21.1 slice D).
+#
+# Usage:
+#   scarlix-rollback --list              list snapper snapshots
+#   scarlix-rollback [--dry-run] ID      show the rollback plan (default)
+#   scarlix-rollback --apply ID --yes-i-understand
+#
+# Dry-run is the default: applying a rollback replaces the system
+# subvolume (@) with the snapshot. @home, /var/log, /var/lib/scarlix
+# and /models are separate subvolumes and are NOT rolled back
+# (iso/README.md layout). Refuses to run on the live medium, without
+# snapper, or as non-root for --apply. After --apply, reboot and pick
+# the snapshot/default entry in GRUB; verify with the drill checklist
+# in iso/RELEASE.md.
+set -euo pipefail
+
+SNAPPER_BIN="${SNAPPER_BIN:-snapper}"
+LIVE_MARKER="${SCARLIX_LIVE_MARKER:-/run/archiso}"
+
+usage() { echo "usage: scarlix-rollback --list | [--dry-run] ID | --apply ID --yes-i-understand" >&2; exit 1; }
+
+mode="dry-run" id="" confirmed=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --list) mode="list"; shift ;;
+        --dry-run) mode="dry-run"; shift ;;
+        --apply) mode="apply"; shift ;;
+        --yes-i-understand) confirmed=1; shift ;;
+        [0-9]*) id="$1"; shift ;;
+        *) usage ;;
+    esac
+done
+
+if [[ -e "$LIVE_MARKER" ]]; then
+    echo "scarlix-rollback: running on the live medium; rollback" \
+         "applies to the installed system only" >&2
+    exit 1
+fi
+command -v "$SNAPPER_BIN" >/dev/null 2>&1 || {
+    echo "scarlix-rollback: snapper not found ($SNAPPER_BIN)" >&2; exit 1
+}
+
+case "$mode" in
+    list)
+        "$SNAPPER_BIN" -c root list
+        ;;
+    dry-run|apply)
+        [[ "$id" =~ ^[0-9]+$ ]] || usage
+        if ! "$SNAPPER_BIN" -c root list | awk '{print $1}' | grep -qx "$id"; then
+            echo "scarlix-rollback: snapshot $id not found (see --list)" >&2
+            exit 1
+        fi
+        echo "plan: snapper -c root rollback $id"
+        echo "plan: system subvolume @ returns to snapshot $id;"
+        echo "plan: @home, /var/log, /var/lib/scarlix, /models untouched"
+        echo "plan: reboot afterwards and verify (iso/RELEASE.md drill)"
+        if [[ "$mode" == "dry-run" ]]; then
+            echo "dry-run: nothing changed; re-run with --apply $id --yes-i-understand"
+            exit 0
+        fi
+        [[ $confirmed -eq 1 ]] || {
+            echo "scarlix-rollback: --apply needs --yes-i-understand" >&2; exit 1
+        }
+        [[ "$(id -u)" -eq 0 ]] || {
+            echo "scarlix-rollback: --apply must run as root" >&2; exit 1
+        }
+        "$SNAPPER_BIN" -c root rollback "$id"
+        echo "rollback to snapshot $id staged; reboot now and verify"
+        ;;
+esac

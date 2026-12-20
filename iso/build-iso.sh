@@ -64,7 +64,26 @@ echo "== mkarchiso =="
 mkdir -p "$OUT_DIR"
 mkarchiso -v -w "$WORK_DIR" -o "$OUT_DIR" "$PROFILE_COPY"
 
+echo "== SBOM + notices (slice D) =="
+# From the built image's own pacman database, not packages.x86_64:
+# the SBOM must describe what is actually in the ISO.
+VERSION="$(cat "$REPO_DIR/VERSION")"
+bash "$REPO_DIR/iso/generate-sbom.sh" \
+    --pacman-local "$WORK_DIR/x86_64/airootfs/var/lib/pacman/local" \
+    --version "$VERSION" \
+    --out "$OUT_DIR/scarlixos-$VERSION.cdx.json" \
+    --notices "$OUT_DIR/THIRD_PARTY_NOTICES.md"
+
 echo "== checksum =="
 cd "$OUT_DIR"
 sha256sum ./*.iso | tee SHA256SUMS
+
+echo "== update manifest (slice D) =="
+# edge = manual builds for testers, stable = tagged releases; CI sets
+# SCARLIX_CHANNEL from the ref, local builds default to edge.
+bash "$REPO_DIR/iso/update-manifest.sh" \
+    --channel "${SCARLIX_CHANNEL:-edge}" \
+    --version "$VERSION" \
+    --dir "$OUT_DIR" \
+    --out "$OUT_DIR/update-manifest.json"
 ls -lh ./*.iso
