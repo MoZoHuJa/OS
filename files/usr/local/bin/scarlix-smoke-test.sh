@@ -6341,6 +6341,41 @@ check_61_release_v21_1() {
     pass "v21.1 slice D: signing/SBOM/update/rollback plumbing + fixture tests"
 }
 
+# check_62 — v21.4 slice A fabric dial-out: transport-agnostic CP→agent
+# polling core (HTTP today, iroh seam for slice B), opt-in declaration +
+# CP credential in main.go, unreachable = UNKNOWN capacity with the last
+# snapshot retained, quarantined nodes refused observations.
+check_62_fabric_dialout_v21_4() {
+    echo "--- [62] v21.4 fabric dial-out core"
+    local f
+    for f in scarlihq/internal/fabric/dialout.go \
+             scarlihq/internal/fabric/dialout_test.go; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "missing $f (v21.4 slice A)"
+            return
+        fi
+    done
+    if ! grep -q 'SCARLIHQ_FABRIC_DIALOUT_ENDPOINTS' \
+            "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
+        fail "main.go does not wire fabric dial-out (v21.4 slice A)"
+        return
+    fi
+    if ! grep -q 'SCARLIHQ_FABRIC_CP_SECRET' \
+            "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
+        fail "dial-out must require the CP credential (transport is not authorization)"
+        return
+    fi
+    if ! grep -q 'MarkUnreachable' "$REPO_DIR/scarlihq/internal/fabric/dialout.go"; then
+        fail "dial-out failure must mark the node unreachable (UNKNOWN capacity)"
+        return
+    fi
+    if grep -q 'iroh' "$REPO_DIR/scarlihq/go.mod"; then
+        fail "slice A must not add an iroh dependency yet (transport seam only)"
+        return
+    fi
+    pass "v21.4 slice A: dial-out core wired opt-in, fail-closed, no new dependency"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6407,6 +6442,7 @@ SMOKE_CHECKS=(
     check_59_ucode_v21_1
     check_60_firstboot_v21_1
     check_61_release_v21_1
+    check_62_fabric_dialout_v21_4
 )
 
 run_check() {
