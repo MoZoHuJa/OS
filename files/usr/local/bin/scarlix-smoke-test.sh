@@ -6385,10 +6385,10 @@ check_63_fabric_iroh_v21_4() {
     echo "--- [63] v21.4 iroh transport"
     local f
     for f in scarlihq/internal/fabric/iroh.go \
-            scarlihq/internal/fabric/iroh_test.go \
-            scarlihq/iroh-sidecar/Cargo.toml \
-            scarlihq/iroh-sidecar/src/main.rs \
-            scarlihq/iroh-sidecar/README.md; do
+             scarlihq/internal/fabric/iroh_test.go \
+             scarlihq/iroh-sidecar/Cargo.toml \
+             scarlihq/iroh-sidecar/src/main.rs \
+             scarlihq/iroh-sidecar/README.md; do
         if [[ ! -f "$REPO_DIR/$f" ]]; then
             fail "missing $f (v21.4 slice B)"
             return
