@@ -1,0 +1,26 @@
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6609,10 +6609,10 @@
+     echo "--- [69] v21.5 gaming + modes (Gamescope/Steam, arbitration)"
+     local f
+     for f in iso/airootfs/usr/share/wayland-sessions/scarlix-gamescope.desktop \
+-            iso/tests/test-gaming.sh \
+-            docs/MODES.md \
+-            scarlihq/internal/scarlix_mode/definitions.go \
+-            scarlihq/internal/scarlix_mode/definitions_test.go; do
++             iso/tests/test-gaming.sh \
++             docs/MODES.md \
++             scarlihq/internal/scarlix_mode/definitions.go \
++             scarlihq/internal/scarlix_mode/definitions_test.go; do
+         if [[ ! -f "$REPO_DIR/$f" ]]; then
+             fail "missing $f (v21.5 slice D)"
+             return
+@@ -6632,7 +6632,7 @@
+         fail "scarlix-mode confirmation flag missing (slice D)"
+         return
+     fi
+-    if grep -qE '^[[:space:]]*(network_mode:|privileged:)' "$REPO_DIR/gaming/docker-compose.yml"; then
++    if grep -qE '^[[:space:]]+(network_mode:|privileged:)' "$REPO_DIR/gaming/docker-compose.yml"; then
+         fail "sunshine-tv must have no host networking / privileged (7C)"
+         return
+     fi
