@@ -1070,7 +1070,7 @@ check_17_reservation_governor() {
     # allocation store) — NewFileBackedManager enforces this at runtime; the
     # unit must not drift from it.
     local exec_line reservations_path allocations_path
-    exec_line=$(grep '^ExecStart=' "$unit" | head -1)
+    exec_line=$(grep -m1 '^ExecStart=' "$unit")
     reservations_path=$(echo "$exec_line" | grep -o '\--reservations [^ ]*' | awk '{print $2}')
     allocations_path=$(echo "$exec_line" | grep -o '\--allocations [^ ]*' | awk '{print $2}')
     if [[ -z "$reservations_path" || -z "$allocations_path" ]] || [[ "$reservations_path" == "$allocations_path" ]]; then
@@ -3493,7 +3493,7 @@ check_34_trust_enumeration_profiles_enforcement_stale_automation() {
     # ORDER is the contract: within ObserveBatch, ctx.Err() must appear
     # AFTER t.mu.Lock() (line numbers, comment-stripped).
     local lock_line ctx_line fn_start fn_end
-    fn_start=$(_strip_go_comments "$health" | grep -n 'func (t \*HealthTable) ObserveBatch' | head -1 | cut -d: -f1)
+    fn_start=$(_strip_go_comments "$health" | grep -n -m1 'func (t \*HealthTable) ObserveBatch' | cut -d: -f1)
     fn_end=$(_strip_go_comments "$health" | awk -v s="$fn_start" 'NR>s && /^}/ {print NR; exit}')
     lock_line=$(_strip_go_comments "$health" | awk -v s="$fn_start" -v e="$fn_end" 'NR>s && NR<e && /t\.mu\.Lock\(\)/ {print NR; exit}')
     ctx_line=$(_strip_go_comments "$health" | awk -v s="$fn_start" -v e="$fn_end" 'NR>s && NR<e && /ctx\.Err\(\)/ {print NR; exit}')
@@ -3955,15 +3955,15 @@ check_36_compute_fabric_phase0_lifecycle() {
     # discriminating the workload-start call — must be GONE.
     local stripped36
     stripped36=$(_strip_go_comments "$agentcompute")
-    if ! printf '%s\n' "$stripped36" | grep -q 'case "start":'; then
+    if ! grep -q 'case "start":' <<<"$stripped36"; then
         fail "the agent compute intake must carry the honest start action (roadmap §4.3: do not retain a misleading API action name)"
         return
     fi
-    if ! printf '%s\n' "$stripped36" | grep -q 'case "reserve":'; then
+    if ! grep -q 'case "reserve":' <<<"$stripped36"; then
         fail "the legacy reserve spelling must be REJECTED BY NAME at the intake (a named 400, never a silent alias)"
         return
     fi
-    if printf '%s\n' "$stripped36" | grep -q 'action == "reserve"'; then
+    if grep -q 'action == "reserve"' <<<"$stripped36"; then
         fail "the reserve action must NOT discriminate the workload-start call anymore (the v19.6.8 correction — negative control (a): this exact regression)"
         return
     fi
@@ -4018,14 +4018,14 @@ check_36_compute_fabric_phase0_lifecycle() {
     # KPK-01 discipline extends to the new vocabulary).
     local stopreq_block36
     stopreq_block36=$(awk '/StateStopRequested: \{/,/\},$/' "$transitions")
-    if printf '%s\n' "$stopreq_block36" | grep -q 'StateReleased'; then
+    if grep -q 'StateReleased' <<<"$stopreq_block36"; then
         fail "STOP_REQUESTED must not transition to RELEASED directly (release only through RELEASING + verified cleanup)"
         return
     fi
     # RECONCILE_REQUIRED never jumps to RELEASED either.
     local reconcile_block36
     reconcile_block36=$(awk '/StateReconcileRequired: \{/,/\},$/' "$transitions")
-    if printf '%s\n' "$reconcile_block36" | grep -q 'StateReleased'; then
+    if grep -q 'StateReleased' <<<"$reconcile_block36"; then
         fail "RECONCILE_REQUIRED must not transition to RELEASED directly (a reconciler decides, then RELEASING + verified cleanup)"
         return
     fi
@@ -4158,11 +4158,11 @@ check_37_unified_inventory_v2() {
     # never fork. Comment-stripped — prose cannot mask code.
     local stripped_disc
     stripped_disc=$(_strip_go_comments "$storage_disc")
-    if printf '%s\n' "$stripped_disc" | grep -q 'os/exec'; then
+    if grep -q 'os/exec' <<<"$stripped_disc"; then
         fail "storage discovery must not import os/exec — the read-only charter (no forks, no writes, no benchmarks on the discovery path)"
         return
     fi
-    if printf '%s\n' "$stripped_disc" | grep -qE 'RunReadBenchmark|BenchmarkOptions'; then
+    if grep -qE 'RunReadBenchmark|BenchmarkOptions' <<<"$stripped_disc"; then
         fail "discovery must never reference the benchmark — the benchmark is opt-in only (roadmap §5.2 rule 2)"
         return
     fi
@@ -4184,15 +4184,15 @@ check_37_unified_inventory_v2() {
     # named errors, never silent clamps; required options have no defaults.
     local stripped_bench
     stripped_bench=$(_strip_go_comments "$storage_bench")
-    if ! printf '%s\n' "$stripped_bench" | grep -q 'MinBenchmarkDuration'; then
+    if ! grep -q 'MinBenchmarkDuration' <<<"$stripped_bench"; then
         fail "the benchmark must define the duration bounds (roadmap §5.2 rule 3: bounded duration)"
         return
     fi
-    if ! printf '%s\n' "$stripped_bench" | grep -q 'MaxBenchmarkFileSize'; then
+    if ! grep -q 'MaxBenchmarkFileSize' <<<"$stripped_bench"; then
         fail "the benchmark must define the file-size bounds (roadmap §5.2 rule 3: bounded test file size)"
         return
     fi
-    if ! printf '%s\n' "$stripped_bench" | grep -q 'errBound'; then
+    if ! grep -q 'errBound' <<<"$stripped_bench"; then
         fail "the benchmark bounds must fail CLOSED with named errors (never a silent clamp)"
         return
     fi
@@ -4203,7 +4203,7 @@ check_37_unified_inventory_v2() {
 
     # --- Identity without serials (roadmap §5.2 rule 5): StableID is a
     # digest; the Device struct carries NO raw serial field.
-    if ! printf '%s\n' "$stripped_disc" | grep -q 'func stableDeviceID'; then
+    if ! grep -q 'func stableDeviceID' <<<"$stripped_disc"; then
         fail "the pseudonymous stable identity function must exist (stable hardware identity where available)"
         return
     fi
@@ -4226,15 +4226,15 @@ check_37_unified_inventory_v2() {
     fi
     local stripped_mm
     stripped_mm=$(_strip_go_comments "$modelmeta_manifest")
-    if ! printf '%s\n' "$stripped_mm" | grep -q 'is not a 64-hex-char'; then
+    if ! grep -q 'is not a 64-hex-char' <<<"$stripped_mm"; then
         fail "the checkpoint fingerprint validation must refuse non-64-hex values BY NAME"
         return
     fi
-    if ! printf '%s\n' "$stripped_mm" | grep -q 'expert_count > 0'; then
+    if ! grep -q 'expert_count > 0' <<<"$stripped_mm"; then
         fail "MoE manifests must require expert geometry (unknown geometry blocks placement)"
         return
     fi
-    if ! printf '%s\n' "$stripped_mm" | grep -q 'func PlacementEligible'; then
+    if ! grep -q 'func PlacementEligible' <<<"$stripped_mm"; then
         fail "the placement-eligibility gate must exist (roadmap §5.5: required unknown values must not be used for automatic placement)"
         return
     fi
@@ -4253,19 +4253,19 @@ check_37_unified_inventory_v2() {
     # observed_at + the freshness contract + per-source provenance.
     local stripped_v2
     stripped_v2=$(_strip_go_comments "$inv_v2")
-    if ! printf '%s\n' "$stripped_v2" | grep -q 'SchemaVersionV2 = "scarlix.inventory/v2"'; then
+    if ! grep -q 'SchemaVersionV2 = "scarlix.inventory/v2"' <<<"$stripped_v2"; then
         fail "the v2 snapshot schema must be versioned scarlix.inventory/v2"
         return
     fi
-    if ! printf '%s\n' "$stripped_v2" | grep -q 'func (s \*InventorySnapshotV2) FreshWithin'; then
+    if ! grep -q 'func (s \*InventorySnapshotV2) FreshWithin' <<<"$stripped_v2"; then
         fail "the freshness policy hook must exist (roadmap §5.6: planners reject or downgrade stale data)"
         return
     fi
-    if ! printf '%s\n' "$stripped_v2" | grep -q 'if maxAge <= 0'; then
+    if ! grep -q 'if maxAge <= 0' <<<"$stripped_v2"; then
         fail "a non-positive freshness policy must be always-stale (fail-closed: an unset policy must not bless data)"
         return
     fi
-    if ! printf '%s\n' "$stripped_v2" | grep -q 'func BuildSnapshotV2'; then
+    if ! grep -q 'func BuildSnapshotV2' <<<"$stripped_v2"; then
         fail "the snapshot composer must exist"
         return
     fi
@@ -4297,11 +4297,11 @@ check_37_unified_inventory_v2() {
         fail "all THREE inventory endpoints must guard non-GET with 405 (got $method_guards guards — the read-only negative control)"
         return
     fi
-    if ! printf '%s\n' "$stripped_api" | grep -q 'inventory is read-only'; then
+    if ! grep -q 'inventory is read-only' <<<"$stripped_api"; then
         fail "the 405 refusal must be BY NAME (the gaming-inventory precedent)"
         return
     fi
-    if ! printf '%s\n' "$stripped_api" | grep -q 'SCARLIHQ_INVENTORY_MAX_AGE'; then
+    if ! grep -q 'SCARLIHQ_INVENTORY_MAX_AGE' <<<"$stripped_api"; then
         fail "the freshness policy knob must exist (SCARLIHQ_INVENTORY_MAX_AGE)"
         return
     fi
@@ -4423,29 +4423,29 @@ check_38_aggregate_admission_v19_7_1() {
         fail "admission must admit EXCLUSIVE GPU assignment only in v19.7.1 (roadmap §6: exclusive mode remains the safe default — sharing without compute-share enforcement is a phantom capability)"
         return
     fi
-    if ! printf '%s\n' "$stripped_mgr" | grep -q 'ReasonSnapshotStale'; then
+    if ! grep -q 'ReasonSnapshotStale' <<<"$stripped_mgr"; then
         fail "a STALE snapshot must be HARD-REFUSED with the named reason (KPK-19.7.0-P2-01: admission odmietne freshness.stale=true — never reuse an old free-VRAM value as current capacity)"
         return
     fi
-    if ! printf '%s\n' "$stripped_mgr" | grep -q 'ReasonModelUnverified'; then
+    if ! grep -q 'ReasonModelUnverified' <<<"$stripped_mgr"; then
         fail "an UNVERIFIED artifact must be refused with the named reason (KPK-19.7.0-P2-04: the gate consumes VERIFICATION records, not declared digests)"
         return
     fi
-    if ! printf '%s\n' "$stripped_mgr" | grep -q 'stale verification is absent verification'; then
+    if ! grep -q 'stale verification is absent verification' <<<"$stripped_mgr"; then
         fail "a STALE verification must be refused as absent verification (KPK-19.7.0-P2-04: the age policy is enforced, not documented)"
         return
     fi
-    if ! printf '%s\n' "$stripped_mgr" | grep -q 'ReasonStorageNoReadProfile'; then
+    if ! grep -q 'ReasonStorageNoReadProfile' <<<"$stripped_mgr"; then
         fail "a measured-performance floor without a measurement must be refused (the release's must-not-do: never schedule from unverified estimates — ENFORCED at the gate)"
         return
     fi
-    if ! printf '%s\n' "$stripped_mgr" | grep -q 'ReasonLedgerUnavailable'; then
+    if ! grep -q 'ReasonLedgerUnavailable' <<<"$stripped_mgr"; then
         fail "a ledger persistence failure must reserve NOTHING (fail closed: an unpersisted reservation is not a reservation)"
         return
     fi
     # The deterministic-order marker (roadmap §6.4: deterministic for
     # identical inputs — candidate GPUs iterate in UUID order).
-    if ! printf '%s\n' "$stripped_mgr" | grep -q 'sort\.'; then
+    if ! grep -q 'sort\.' <<<"$stripped_mgr"; then
         fail "candidate iteration must be SORTED (deterministic admission — never map-ordered)"
         return
     fi
@@ -4454,15 +4454,15 @@ check_38_aggregate_admission_v19_7_1() {
     # reconciliation + lease expiry (roadmap §6.6).
     local stripped_ledger
     stripped_ledger=$(_strip_go_comments "$adm_ledger")
-    if ! printf '%s\n' "$stripped_ledger" | grep -q 'group/world-accessible'; then
+    if ! grep -q 'group/world-accessible' <<<"$stripped_ledger"; then
         fail "the ledger must refuse group/world-accessible files (capacity accounting is not ambient — 0600 enforced at construction)"
         return
     fi
-    if ! printf '%s\n' "$stripped_ledger" | grep -q 'SchemaVersion != LedgerSchemaVersion'; then
+    if ! grep -q 'SchemaVersion != LedgerSchemaVersion' <<<"$stripped_ledger"; then
         fail "the ledger must refuse a foreign schema_version BY NAME (a future migration, never a silent reinterpretation)"
         return
     fi
-    if ! printf '%s\n' "$stripped_ledger" | grep -q 'sweepExpired'; then
+    if ! grep -q 'sweepExpired' <<<"$stripped_ledger"; then
         fail "the ledger must sweep EXPIRED leases (roadmap §6.6: expiry triggers reconciliation, not blind release)"
         return
     fi
@@ -4493,11 +4493,11 @@ check_38_aggregate_admission_v19_7_1() {
     # someone else (comment-stripped: the stamp call, not the comment).
     local stripped_api_adm
     stripped_api_adm=$(_strip_go_comments "$api_admission")
-    if ! printf '%s\n' "$stripped_api_adm" | grep -q 'PrincipalFromContext'; then
+    if ! grep -q 'PrincipalFromContext' <<<"$stripped_api_adm"; then
         fail "the admission principal must be stamped server-side (PrincipalFromContext — never caller-supplied)"
         return
     fi
-    if printf '%s\n' "$stripped_api_adm" | grep -q 'DisallowUnknownFields'; then
+    if grep -q 'DisallowUnknownFields' <<<"$stripped_api_adm"; then
         :
     else
         fail "the admission request decode must DisallowUnknownFields (a typo'd dimension is a refusal, not a silent default)"
@@ -4530,16 +4530,16 @@ check_38_aggregate_admission_v19_7_1() {
     # P2-03 — EXCLUSIVE temp-file creation + the cleanup error reported.
     local stripped_bench
     stripped_bench=$(_strip_go_comments "$storage_bench")
-    if ! printf '%s\n' "$stripped_bench" | grep -q 'os.O_CREATE|os.O_EXCL|os.O_WRONLY'; then
+    if ! grep -q 'os.O_CREATE|os.O_EXCL|os.O_WRONLY' <<<"$stripped_bench"; then
         fail "KPK-19.7.0-P2-03: the benchmark temp file must be created EXCLUSIVELY (O_CREATE|O_EXCL — a same-name stale file is an error)"
         return
     fi
-    if ! printf '%s\n' "$stripped_bench" | grep -q 'cleanup failed'; then
+    if ! grep -q 'cleanup failed' <<<"$stripped_bench"; then
         fail "KPK-19.7.0-P2-03: a failed cleanup must be reported to the caller (never swallowed)"
         return
     fi
     # P2-05 — the well-known model-store roots are refused.
-    if ! printf '%s\n' "$stripped_bench" | grep -q 'ErrBenchmarkTargetDenied'; then
+    if ! grep -q 'ErrBenchmarkTargetDenied' <<<"$stripped_bench"; then
         fail "KPK-19.7.0-P2-05: benchmarking a well-known production model store must be DENIED by default (the named error + the explicit override)"
         return
     fi
@@ -4656,7 +4656,7 @@ check_39_backend_capability_planner_v19_7_2() {
         fail "§7.3's extension procedure must be encoded at the registry (eleven steps — never merely a string constant)"
         return
     fi
-    if ! printf '%s\n' "$stripped_backends" | grep -q 'v19.8.0'; then
+    if ! grep -q 'v19.8.0' <<<"$stripped_backends"; then
         fail "the declared-future infer_ssd row must carry the v19.8.0 marker IN CODE (the AdapterNote + the alignment error — its adapter arrives with roadmap §8)"
         return
     fi
@@ -4719,7 +4719,7 @@ check_39_backend_capability_planner_v19_7_2() {
     fi
     # The plan EXPIRES and is revalidated at admission (the proposal
     # invariant — the closing §7.4 rule).
-    if ! printf '%s\n' "$stripped_planner" | grep -q 'ExpiresAt'; then
+    if ! grep -q 'ExpiresAt' <<<"$stripped_planner"; then
         fail "every plan must EXPIRE (ExpiresAt — revalidated at admission; planner output is a proposal, admission is still required)"
         return
     fi
@@ -4740,7 +4740,7 @@ check_39_backend_capability_planner_v19_7_2() {
     # The marker is the EXACT enforcement call (a bare '@sha256:' string
     # would also match refusal-message prose — prose cannot prove the
     # gate; the code marker can).
-    if ! printf '%s\n' "$stripped_planner" | grep -q 'strings.Contains(ref, "@sha256:")'; then
+    if ! grep -q 'strings.Contains(ref, "@sha256:")' <<<"$stripped_planner"; then
         fail "the planner must enforce the digest pin BY CODE (strings.Contains(ref, \"@sha256:\") — a reference without a digest is refused BY NAME, roadmap §7.4's invariant)"
         return
     fi
@@ -4755,7 +4755,7 @@ check_39_backend_capability_planner_v19_7_2() {
         fail "the policy-priority lookup must exist (tie-break 1: highest policy priority — the operator-owned order, never request-supplied)"
         return
     fi
-    if ! printf '%s\n' "$stripped_planner" | grep -q 'sort\.'; then
+    if ! grep -q 'sort\.' <<<"$stripped_planner"; then
         fail "candidate iteration must be SORTED (deterministic evaluation — never map-ordered)"
         return
     fi
@@ -4769,7 +4769,7 @@ check_39_backend_capability_planner_v19_7_2() {
     # boundary is the REQUEST's shape).
     local req_block
     req_block=$(sed -n '/^type ExecutionRequest struct {/,/^}/p' "$planner_go")
-    if printf '%s\n' "$req_block" | grep -qiE 'Preferred|Explanation|Policy'; then
+    if grep -qiE 'Preferred|Explanation|Policy' <<<"$req_block"; then
         fail "ExecutionRequest must NOT carry a selection-steering field (no preferred_backend, no explanation echo — §7.6's boundary is the request's shape)"
         return
     fi
@@ -4788,11 +4788,11 @@ check_39_backend_capability_planner_v19_7_2() {
     # The principal is stamped SERVER-SIDE (the api layer).
     local stripped_api_plan
     stripped_api_plan=$(_strip_go_comments "$api_plan")
-    if ! printf '%s\n' "$stripped_api_plan" | grep -q 'PrincipalFromContext'; then
+    if ! grep -q 'PrincipalFromContext' <<<"$stripped_api_plan"; then
         fail "the plan principal must be stamped server-side (PrincipalFromContext — never caller-supplied)"
         return
     fi
-    if ! printf '%s\n' "$stripped_api_plan" | grep -q 'DisallowUnknownFields'; then
+    if ! grep -q 'DisallowUnknownFields' <<<"$stripped_api_plan"; then
         fail "the plan request decode must DisallowUnknownFields (a steering field in the payload is a 400 refusal — the §7.6 boundary at the decode)"
         return
     fi
@@ -4927,7 +4927,7 @@ check_40_inferssd_expert_pack_v19_8_0() {
     for f_raw in "$adapter_go" "$config_go" "$capabilities_go" "$health_go" "$manifest_go" "$requirements_go"; do
         local stripped_one
         stripped_one=$(_strip_go_comments "$f_raw")
-        if printf '%s\n' "$stripped_one" | grep -qiE 'docker|containerd|exec\.Command|os/exec'; then
+        if grep -qiE 'docker|containerd|exec\.Command|os/exec' <<<"$stripped_one"; then
             fail "$f_raw references the container engine API — the adapter must not call Docker directly (roadmap §8.3, asserted comment-stripped)"
             return
         fi
@@ -4961,7 +4961,7 @@ check_40_inferssd_expert_pack_v19_8_0() {
     fi
     local stripped_config
     stripped_config=$(_strip_go_comments "$config_go")
-    if ! printf '%s\n' "$stripped_config" | grep -q 'strings.Contains(s, "REPLACE_WITH")'; then
+    if ! grep -q 'strings.Contains(s, "REPLACE_WITH")' <<<"$stripped_config"; then
         fail "the profile loader must enforce placeholder rejection BY CODE (strings.Contains(s, \"REPLACE_WITH\") — §8.4: 'the configuration loader must reject them', never prose)"
         return
     fi
@@ -4973,7 +4973,7 @@ check_40_inferssd_expert_pack_v19_8_0() {
         fail "max_concurrent_requests must be exactly 1 (§8.8's one-active-workload rule — contention evidence or refusal)"
         return
     fi
-    if ! printf '%s\n' "$stripped_config" | grep -q 'strings.Contains(p.Image.Reference, "@sha256:")'; then
+    if ! grep -q 'strings.Contains(p.Image.Reference, "@sha256:")' <<<"$stripped_config"; then
         fail "the profile's image must be digest-pinned BY CODE (§8.4's exit criterion: runtime profiles are digest-pinned and fixed)"
         return
     fi
@@ -5033,11 +5033,11 @@ check_40_inferssd_expert_pack_v19_8_0() {
     fi
     local stripped_pack
     stripped_pack=$(_strip_go_comments "$pack_go")
-    if ! printf '%s\n' "$stripped_pack" | grep -q 'p.BackendID != BackendIDSGLang'; then
+    if ! grep -q 'p.BackendID != BackendIDSGLang' <<<"$stripped_pack"; then
         fail "the cross-engine pack refusal must be enforced BY CODE (p.BackendID != BackendIDSGLang — this release's must-not-do: 'Do not claim cross-engine pack compatibility')"
         return
     fi
-    if ! printf '%s\n' "$stripped_pack" | grep -q 'strings.Contains(s, "REPLACE_WITH")'; then
+    if ! grep -q 'strings.Contains(s, "REPLACE_WITH")' <<<"$stripped_pack"; then
         fail "the pack manifest must enforce placeholder rejection BY CODE (§8.2/§8.4's rule applied to the artifact tier)"
         return
     fi
@@ -5083,7 +5083,7 @@ check_40_inferssd_expert_pack_v19_8_0() {
     fi
     local stripped_planner
     stripped_planner=$(_strip_go_comments "$planner_go")
-    if ! printf '%s\n' "$stripped_planner" | grep -q 'return c, ReasonPlanSSDProfileUnconfigured'; then
+    if ! grep -q 'return c, ReasonPlanSSDProfileUnconfigured' <<<"$stripped_planner"; then
         fail "the §8.8 default must be enforced BY CODE (return c, ReasonPlanSSDProfileUnconfigured — no enabled profile refuses the plan, the honest default)"
         return
     fi
@@ -5103,7 +5103,7 @@ check_40_inferssd_expert_pack_v19_8_0() {
     # planning path still never touches the environment (check_39 asserts
     # the seam; this check asserts the NEW function lives in planner.go
     # — the pure file — and the env in production.go only).
-    if printf '%s\n' "$stripped_planner" | grep -q 'os\.Getenv\|net/http'; then
+    if grep -q 'os\.Getenv\|net/http' <<<"$stripped_planner"; then
         fail "planner.go must stay environment-free (the §8 evaluation joins the pure planning path; production.go stays the only seam)"
         return
     fi
@@ -5997,6 +5997,30 @@ check_52_hive_v21_3() {
     pass "v21.3 Hive: opt-in registry + delegation, scoped tokens, approval gate, closed capabilities"
 }
 
+# check_53 — v21.1 slice A Arch ISO Alpha profile: archiso skeleton,
+# Arch-only repositories, no EndeavourOS/AUR/calamares in the image,
+# report-only first-run. Validation only — the ISO is not built here.
+check_53_iso_profile_v21_1() {
+    echo "--- [53] v21.1 Arch ISO profile (validation only, ISO not built)"
+    local f
+    for f in iso/profiledef.sh \
+             iso/packages.x86_64 \
+             iso/pacman.conf \
+             iso/grub/grub.cfg \
+             iso/validate-profile.sh \
+             iso/airootfs/usr/local/bin/scarlix-first-run; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "iso profile file missing: $f (v21.1 slice A)"
+            return
+        fi
+    done
+    if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
+        fail "iso profile validation failed (v21.1 slice A)"
+        return
+    fi
+    pass "v21.1 ISO profile: archiso skeleton, Arch-only repos, report-only first-run"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6054,6 +6078,7 @@ SMOKE_CHECKS=(
     check_50_memory_pipeline_v21_3
     check_51_scarlinote_v21_3
     check_52_hive_v21_3
+    check_53_iso_profile_v21_1
 )
 
 run_check() {

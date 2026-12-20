@@ -1,0 +1,33 @@
+# ScarLiXoS ISO Alpha — minimal bootable base + ScarLiXoS prerequisites.
+# Deliberately NOT here: endeavouros-* (overlay being retired), yay/AUR
+# helpers (nothing in the image may depend on AUR), calamares (slice B
+# installer), desktop/gaming stack (v21.5), GPU drivers and CUDA (HW
+# profiles, slice C), models (downloaded with hash verification, first-run).
+base
+linux
+linux-lts
+linux-firmware
+intel-ucode
+amd-ucode
+mkinitcpio
+mkinitcpio-archiso
+arch-install-scripts
+grub
+efibootmgr
+os-prober
+btrfs-progs
+snapper
+snap-pac
+zram-generator
+networkmanager
+openssh
+sudo
+pciutils
+usbutils
+docker
+docker-compose
+git
+curl
+jq
+python
+neovim

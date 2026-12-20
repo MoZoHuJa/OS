@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034  # variables are consumed by mkarchiso
+# ScarLiXoS Arch ISO Alpha profile (v21.1 slice A).
+# Build (Arch host, root): mkarchiso -v -w /tmp/scarlix-work -o out iso/
+# The version comes from the repository VERSION file so the ISO can never
+# silently drift from the release it was built from.
+_iso_version="$(cat "$(dirname "${BASH_SOURCE[0]}")/../VERSION" 2>/dev/null || echo unknown)"
+iso_name="scarlixos"
+iso_label="SCARLIXOS_${_iso_version//./_}"
+iso_publisher="ScarLiXoS <https://github.com/MoZoHuJa/OS>"
+iso_application="ScarLiXoS Live/Install Alpha"
+iso_version="${_iso_version}"
+install_dir="scarlix"
+buildmodes=('iso')
+# GRUB for both BIOS and UEFI: broad hardware reach (decision 4C), dual-boot
+# via os-prober later, and Btrfs snapshot entries in one boot menu.
+bootmodes=('bios.grub.mbr' 'bios.grub.eltorito'
+           'uefi-ia32.grub.esp' 'uefi-x64.grub.esp'
+           'uefi-ia32.grub.eltorito' 'uefi-x64.grub.eltorito')
+arch="x86_64"
+pacman_conf="pacman.conf"
+airootfs_image_type="squashfs"
+airootfs_image_tool_options=('-comp' 'xz' '-Xbcj' 'x86' '-b' '1M' '-Xdict-size' '1M')
+declare -A file_permissions
+file_permissions=(
+  ["/etc/shadow"]="0:0:400"
+  ["/usr/local/bin/scarlix-first-run"]="0:0:755"
+  ["/root/customize_airootfs.sh"]="0:0:755"
+)

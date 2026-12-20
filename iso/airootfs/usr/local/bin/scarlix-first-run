@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# ScarLiXoS first-run skeleton (v21.1 slice A).
+#
+# Slice A scope: prove the hook exists and collect a local hardware report.
+# It creates no accounts, no tokens, downloads nothing and changes no
+# configuration. The first-run wizard (admin account, family profiles,
+# network, starter model with hash verification, self-test) is slice C.
+set -euo pipefail
+
+STATE_DIR="/var/lib/scarlix"
+REPORT="$STATE_DIR/first-run-report.txt"
+mkdir -p "$STATE_DIR"
+
+{
+    echo "scarlix-first-run skeleton report"
+    echo "date: $(date -u +%FT%TZ)"
+    echo "kernel: $(uname -r)"
+    echo "--- cpu ---"
+    grep -m1 'model name' /proc/cpuinfo || true
+    echo "--- memory ---"
+    grep -m1 'MemTotal' /proc/meminfo || true
+    echo "--- pci display devices ---"
+    lspci 2>/dev/null | grep -iE 'vga|3d|display' || echo "none detected"
+    echo "--- block devices ---"
+    lsblk -d -o NAME,SIZE,TYPE 2>/dev/null || true
+} > "$REPORT"
+chmod 600 "$REPORT"
+touch "$STATE_DIR/.first-run-done"

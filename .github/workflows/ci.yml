@@ -845,3 +845,13 @@ jobs:
           PYEOF2
           echo "  Test 12: PASS"
           echo "=== ALL INTEGRATION TESTS PASSED ==="
+
+  iso-profile:
+    # v21.1 slice A: validate the archiso profile structure/policy only.
+    # Building the ISO (mkarchiso, root, Arch host) is slice B; this job
+    # must never claim a bootable image exists.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate ISO profile
+        run: bash iso/validate-profile.sh
