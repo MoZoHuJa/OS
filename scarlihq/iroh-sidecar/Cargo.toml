@@ -1,0 +1,23 @@
+[package]
+name = "scarlix-iroh-sidecar"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "ScarLiXoS Compute Fabric iroh transport sidecar (v21.4 slice B skeleton)"
+
+# UNVERIFIED SKELETON: this crate has not been compiled yet (no Rust
+# toolchain in the authoring environment). Pin iroh to the current
+# stable release at first build and record the exact version here;
+# the API surface used in src/main.rs is marked TODO(iroh) wherever
+# it must be checked against that release.
+[dependencies]
+iroh = { version = "0.95", optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[features]
+default = []
+# The real transport. Without it the binary only validates config
+# and refuses to serve (fail-closed), which is the slice-B state.
+iroh-transport = ["dep:iroh", "dep:tokio", "dep:serde", "dep:serde_json"]
