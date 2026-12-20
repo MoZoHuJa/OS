@@ -7,6 +7,9 @@ ConditionPathExists=!/var/lib/scarlix/.first-run-done
 Type=oneshot
 ExecStart=/usr/local/bin/scarlix-first-run
 RemainAfterExit=yes
+# The CI boot test reads the serial console: the completion marker
+# must reach it, not only the journal.
+StandardOutput=journal+console
 
 [Install]
 WantedBy=multi-user.target

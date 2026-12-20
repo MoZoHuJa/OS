@@ -6241,6 +6241,53 @@ check_59_ucode_v21_1() {
     pass "v21.1 ucode: initramfs-only boot entries, microcode packages + hook kept"
 }
 
+# check_60 — v21.1 systemd-firstboot preset: run #513 booted kernel +
+# systemd but firstboot waited on ttyS0 for a timezone answer until
+# the 300s timeout. The live medium must preset hostname, locale,
+# keymap and timezone (releng pattern); Calamares overwrites them on
+# the installed system. Boot test passes on userspace markers and
+# fails fast on the firstboot prompt.
+check_60_firstboot_v21_1() {
+    echo "--- [60] v21.1 firstboot preset + boot markers"
+    if ! grep -qx 'LANG=C.UTF-8' "$REPO_DIR/iso/airootfs/etc/locale.conf"; then
+        fail "airootfs/etc/locale.conf must preset LANG=C.UTF-8 (run #513)"
+        return
+    fi
+    if ! grep -qx 'KEYMAP=us' "$REPO_DIR/iso/airootfs/etc/vconsole.conf"; then
+        fail "airootfs/etc/vconsole.conf must preset KEYMAP=us (run #513)"
+        return
+    fi
+    if [[ ! -s "$REPO_DIR/iso/airootfs/etc/hostname" ]]; then
+        fail "airootfs/etc/hostname must preset the live hostname (run #513)"
+        return
+    fi
+    if ! grep -q 'ln -sf /usr/share/zoneinfo/UTC /etc/localtime' "$REPO_DIR/iso/airootfs/root/customize_airootfs.sh"; then
+        fail "customize_airootfs.sh must preset /etc/localtime -> UTC (run #513)"
+        return
+    fi
+    if ! grep -q 'SCARLIX_FIRST_RUN_DONE' "$REPO_DIR/iso/boot-test.sh"; then
+        fail "boot-test.sh missing first-run pass marker"
+        return
+    fi
+    if ! grep -q 'Please enter the new timezone' "$REPO_DIR/iso/boot-test.sh"; then
+        fail "boot-test.sh must fail fast on the systemd-firstboot prompt (run #513)"
+        return
+    fi
+    if ! grep -q 'SCARLIX_FIRST_RUN_DONE' "$REPO_DIR/iso/airootfs/usr/local/bin/scarlix-first-run"; then
+        fail "scarlix-first-run does not emit the boot-test marker"
+        return
+    fi
+    if ! grep -q 'StandardOutput=journal+console' "$REPO_DIR/iso/airootfs/etc/systemd/system/scarlix-first-run.service"; then
+        fail "first-run unit must send its marker to the console"
+        return
+    fi
+    if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
+        fail "iso profile validation failed (v21.1 firstboot preset)"
+        return
+    fi
+    pass "v21.1 firstboot: live preset complete, boot test userspace markers + fail-fast"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6305,6 +6352,7 @@ SMOKE_CHECKS=(
     check_57_boottest_v21_1
     check_58_bootlog_v21_1
     check_59_ucode_v21_1
+    check_60_firstboot_v21_1
 )
 
 run_check() {

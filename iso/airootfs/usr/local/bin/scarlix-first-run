@@ -29,3 +29,7 @@ if [[ ! -d /run/archiso ]]; then
     touch "$STATE_DIR/.wizard-pending"
 fi
 touch "$STATE_DIR/.first-run-done"
+# Boot-test marker on the console (unit sets StandardOutput=
+# journal+console): proves userspace + this unit ran in the live
+# system. Contains no hardware details; those stay in hw-report.txt.
+echo "SCARLIX_FIRST_RUN_DONE"
