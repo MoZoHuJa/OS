@@ -11,8 +11,17 @@ set -euo pipefail
 
 ISO="${1:?usage: boot-test.sh <iso>}"
 TIMEOUT="${BOOT_TIMEOUT:-300}"
-LOG="$(mktemp /tmp/scarlix-boot-serial.XXXXXX.log)"
-trap 'rm -f "$LOG"' EXIT
+# BOOT_LOG keeps the serial log at a stable path so CI can upload it as
+# an artifact even when the boot fails (run #504 left no evidence but an
+# empty tail in the job log). Without it, a temp log is used and removed.
+if [[ -n "${BOOT_LOG:-}" ]]; then
+    LOG="$BOOT_LOG"
+    mkdir -p "$(dirname "$LOG")"
+    : > "$LOG"
+else
+    LOG="$(mktemp /tmp/scarlix-boot-serial.XXXXXX.log)"
+    trap 'rm -f "$LOG"' EXIT
+fi
 
 command -v qemu-system-x86_64 >/dev/null 2>&1 || {
     echo "qemu-system-x86_64 not found" >&2
