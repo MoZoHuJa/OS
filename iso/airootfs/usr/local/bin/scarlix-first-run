@@ -1,28 +1,31 @@
 #!/usr/bin/env bash
-# ScarLiXoS first-run skeleton (v21.1 slice A).
+# ScarLiXoS first-run (v21.1 slices A+C).
 #
-# Slice A scope: prove the hook exists and collect a local hardware report.
-# It creates no accounts, no tokens, downloads nothing and changes no
-# configuration. The first-run wizard (admin account, family profiles,
-# network, starter model with hash verification, self-test) is slice C.
+# Runs once at first boot (live medium and installed system alike):
+# collects the structured hardware report via scarlix-hw-detect and
+# records the support class. It creates no accounts, no tokens,
+# downloads nothing and changes no configuration. On the installed
+# system it additionally leaves a .wizard-pending marker: the
+# interactive scarlix-first-run-wizard is run by the user from a
+# terminal, never unattended from systemd.
 set -euo pipefail
 
-STATE_DIR="/var/lib/scarlix"
-REPORT="$STATE_DIR/first-run-report.txt"
+STATE_DIR="${SCARLIX_FIRST_RUN_STATE_DIR:-/var/lib/scarlix}"
+HW_DETECT="${SCARLIX_HW_DETECT_BIN:-/usr/local/bin/scarlix-hw-detect}"
 mkdir -p "$STATE_DIR"
 
-{
-    echo "scarlix-first-run skeleton report"
-    echo "date: $(date -u +%FT%TZ)"
-    echo "kernel: $(uname -r)"
-    echo "--- cpu ---"
-    grep -m1 'model name' /proc/cpuinfo || true
-    echo "--- memory ---"
-    grep -m1 'MemTotal' /proc/meminfo || true
-    echo "--- pci display devices ---"
-    lspci 2>/dev/null | grep -iE 'vga|3d|display' || echo "none detected"
-    echo "--- block devices ---"
-    lsblk -d -o NAME,SIZE,TYPE 2>/dev/null || true
-} > "$REPORT"
-chmod 600 "$REPORT"
+if [[ -f "$HW_DETECT" ]]; then
+    bash "$HW_DETECT" > "$STATE_DIR/hw-report.txt"
+else
+    echo "schema=scarlix.hw-report/v1" > "$STATE_DIR/hw-report.txt"
+    echo "support_class=C" >> "$STATE_DIR/hw-report.txt"
+    echo "class_reasons=hw-detect-missing;" >> "$STATE_DIR/hw-report.txt"
+fi
+chmod 600 "$STATE_DIR/hw-report.txt"
+
+# Live medium (/run/archiso exists) vs installed system: only the
+# installed system gets the wizard-pending marker.
+if [[ ! -d /run/archiso ]]; then
+    touch "$STATE_DIR/.wizard-pending"
+fi
 touch "$STATE_DIR/.first-run-done"

@@ -46,8 +46,9 @@ bash iso/validate-profile.sh
 - **Minimal package set**: bootable base, both kernels (`linux` +
   `linux-lts` fallback), firmware/microcode, Btrfs + snapper, networking,
   Docker, plus the Calamares installer and cage kiosk (slice B). No
-  desktop/gaming (v21.5), no GPU drivers/CUDA (HW profiles, slice C),
-  no models (first-run download with hash verification, slice C).
+  desktop/gaming (v21.5), no GPU drivers/CUDA (recommended per HW
+  profile by slice C detection, installed at provisioning), no models
+  (download with hash verification stays with install.sh).
 - **Version from `../VERSION`** so the ISO label can never drift from the
   release it was built from.
 - **Enable symlink + exec bits are made at build time**, not stored in
@@ -57,9 +58,14 @@ bash iso/validate-profile.sh
   pins the same modes. The upload path used for this repository cannot
   represent git modes `120000`/`100755`, so nothing in the profile may
   rely on them. `validate-profile.sh` is likewise invoked via `bash`.
-- **First-run is a skeleton**: a run-once unit that writes a local
-  hardware report and nothing else. Accounts, tokens, network setup and
-  the wizard are slice C.
+- **First-run + HW detection (slice C)**: a run-once unit writes the
+  structured HW report (`scarlix-hw-detect`, read-only) and, on the
+  installed system only, a `.wizard-pending` marker. The interactive
+  `scarlix-first-run-wizard` records profile/network/opt-in choices
+  (gateway/memory/hive OFF unless explicitly enabled) and delegates
+  provisioning to the existing `install.sh`. Support class A is never
+  claimed from detection alone — it requires an entry in
+  `/etc/scarlix/hw-acceptance.conf` (v21.7 acceptance evidence).
 
 ## Btrfs layout (installer target, slice B)
 
@@ -77,14 +83,16 @@ and models are untouched by a system rollback.
 
 ## Remaining v21.1 slices
 
-- **B — Installer** (this slice): Calamares configuration/modules
+- **B — Installer**: Calamares configuration/modules
   (partitions with the layout above, optional LUKS, user, GRUB, minimal
   post-install), own-built Calamares package, first real `mkarchiso`
   build in CI, headless QEMU boot test. Proof exists only after the
   `iso-build` job runs green.
-- **C — First-run + HW detection**: wizard (admin account/tokens, family
-  profiles, network, starter model with hash check, self-test), GPU/CPU
-  profiles (NVIDIA/AMD/Intel/CPU-only), support class A/B/C, HW report.
+- **C — First-run + HW detection** (this slice): structured HW report,
+  GPU/CPU profiles (NVIDIA/AMD/Intel/CPU-only), support class A/B/C,
+  first-run wizard with opt-ins off by default. Starter-model download
+  and self-test stay with install.sh/doctor; family profiles are
+  ScarliHQ profile files, not wizard state.
 - **D — Signing + update channel**: ISO checksum/signature and
   verification guide, stable/edge channels, snapshot-before-update and
   rollback drill, SBOM generation at build time.
