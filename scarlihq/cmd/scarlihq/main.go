@@ -495,6 +495,19 @@ func main() {
 			})
 			log.Printf("Fabric dial-out enabled (%d endpoints, poll every %s; read-only health+inventory, unreachable = UNKNOWN capacity)", len(endpoints), poller.Interval())
 		}
+		// v21.4 slice C: artifact staging opt-in. Declaring the staging
+		// directory without a positive quota is fatal (fail closed);
+		// staging itself is invoked by placement, never implicitly.
+		if stagingDir := strings.TrimSpace(os.Getenv("SCARLIHQ_FABRIC_STAGING_DIR")); stagingDir != "" {
+			quota, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("SCARLIHQ_FABRIC_STAGING_MAX_BYTES")), 10, 64)
+			if err != nil || quota <= 0 {
+				log.Fatal("fabric staging declared but SCARLIHQ_FABRIC_STAGING_MAX_BYTES is missing or not positive (the per-artifact quota is mandatory)")
+			}
+			if _, err := fabric.NewStager(stagingDir, quota); err != nil {
+				log.Fatalf("fabric staging wiring failed: %v (fail closed)", err)
+			}
+			log.Printf("Fabric artifact staging enabled (dir %s, per-artifact quota %d bytes; manifest hash verified before atomic activation)", stagingDir, quota)
+		}
 	} else {
 		log.Printf("Distributed fabric disabled; set SCARLIHQ_FABRIC_ENABLED=true + SCARLIHQ_FABRIC_NODES_LEDGER=<path> to enable the Compute Fabric Phase 5 surface (node enrollment + authenticated pushes + the network-aware multi-node planner)")
 	}
