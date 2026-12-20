@@ -6452,6 +6452,39 @@ check_64_fabric_staging_v21_4() {
     pass "v21.4 slice C: staging + revocation + lease renewal"
 }
 
+# check_65 — v21.4 slice D multi-host acceptance matrix: closed
+# scenario catalog, PASS only with evidence, two-host scenarios never
+# PASS in simulation, operator checklist present.
+check_65_fabric_acceptance_v21_4() {
+    echo "--- [65] v21.4 multi-host acceptance matrix"
+    local f
+    for f in scarlihq/internal/fabric/acceptance.go \
+             scarlihq/internal/fabric/acceptance_test.go \
+             docs/FABRIC_MULTI_HOST_ACCEPTANCE.md; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "missing $f (v21.4 slice D)"
+            return
+        fi
+    done
+    if ! grep -q 'scarlix.fabric-acceptance/v1' "$REPO_DIR/scarlihq/internal/fabric/acceptance.go"; then
+        fail "acceptance result format must be scarlix.fabric-acceptance/v1"
+        return
+    fi
+    if ! grep -q 'claims PASS without evidence' "$REPO_DIR/scarlihq/internal/fabric/acceptance.go"; then
+        fail "PASS without evidence must be rejected"
+        return
+    fi
+    if ! grep -q 'cannot PASS in simulation' "$REPO_DIR/scarlihq/internal/fabric/acceptance.go"; then
+        fail "two-host scenarios must never PASS in simulation"
+        return
+    fi
+    if ! grep -q 'iroh-two-host' "$REPO_DIR/docs/FABRIC_MULTI_HOST_ACCEPTANCE.md"; then
+        fail "two-host checklist must cover the iroh scenario"
+        return
+    fi
+    pass "v21.4 slice D: acceptance matrix + simulation runner + checklist"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6521,6 +6554,7 @@ SMOKE_CHECKS=(
     check_62_fabric_dialout_v21_4
     check_63_fabric_iroh_v21_4
     check_64_fabric_staging_v21_4
+    check_65_fabric_acceptance_v21_4
 )
 
 run_check() {
