@@ -1,0 +1,117 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 5069ad6..175c8b9 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -874,10 +874,28 @@ jobs:
+         # mkarchiso needs loop devices and bind mounts: privileged
+         # container via docker run (the workflow container: keyword
+         # cannot pass --privileged).
++        env:
++          # Update channel (slice D): stable only for tagged releases,
++          # edge for manual tester builds (roadmap §3.1).
++          SCARLIX_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable' || 'edge' }}
+         run: |
+           docker run --rm --privileged \
++            -e SCARLIX_CHANNEL \
+             -v "$GITHUB_WORKSPACE":/work -w /work \
+             archlinux:latest bash iso/build-iso.sh
++      - name: Sign release checksums + manifest
++        # Slice D: detached signatures when the release key secret
++        # exists; without it the build stays unsigned with a loud
++        # warning (never silently). Output goes to runner.temp:
++        # iso/out is root-owned from the build container (run #507).
++        env:
++          SCARLIX_SIGNING_KEY_ASC: ${{ secrets.SCARLIX_SIGNING_KEY_ASC }}
++          SCARLIX_SIGNING_PASSPHRASE: ${{ secrets.SCARLIX_SIGNING_PASSPHRASE }}
++        run: |
++          bash iso/sign-release.sh iso/out/SHA256SUMS \
++            "${{ runner.temp }}/SHA256SUMS.asc"
++          bash iso/sign-release.sh iso/out/update-manifest.json \
++            "${{ runner.temp }}/update-manifest.json.asc"
+       - name: Install QEMU
+         # Separate step: run #507 failed the combined step in 14s and
+         # step timing alone could not separate an apt failure from a
+@@ -913,6 +931,11 @@ jobs:
+           path: |
+             iso/out/*.iso
+             iso/out/SHA256SUMS
++            iso/out/*.cdx.json
++            iso/out/THIRD_PARTY_NOTICES.md
++            iso/out/update-manifest.json
++            ${{ runner.temp }}/SHA256SUMS.asc
++            ${{ runner.temp }}/update-manifest.json.asc
+             ${{ runner.temp }}/boot-serial.log
+           retention-days: 14
+           if-no-files-found: warn
+diff --git a/files/usr/local/bin/scarlix-smoke-test.sh b/files/usr/local/bin/scarlix-smoke-test.sh
+index 9118dc8..a9d8d30 100755
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6288,6 +6288,59 @@ check_60_firstboot_v21_1() {
+     pass "v21.1 firstboot: live preset complete, boot test userspace markers + fail-fast"
+ }
+ 
++# check_61 — v21.1 slice D release plumbing: detached signing of
++# SHA256SUMS + update manifest only from an environment/CI-secret key
++# (unsigned builds warn loudly, placeholder public key is refused),
++# stable/edge manifest with fail-closed client check, CycloneDX SBOM
++# from the image package database, rollback dry-run by default.
++check_61_release_v21_1() {
++    echo "--- [61] v21.1 release signing/SBOM/update/rollback"
++    local f
++    for f in sign-release.sh verify-iso.sh generate-sbom.sh \
++             update-manifest.sh check-update.sh RELEASE.md \
++             release-signing-key.asc tests/test-slice-d.sh \
++             airootfs/usr/local/bin/scarlix-rollback; do
++        if [[ ! -f "$REPO_DIR/iso/$f" ]]; then
++            fail "missing iso/$f (slice D)"
++            return
++        fi
++    done
++    if grep -rq 'PRIVATE KEY[ ]BLOCK' "$REPO_DIR/iso" --exclude-dir=out; then
++        fail "private key material in iso/ (slice D)"
++        return
++    fi
++    if ! grep -q 'stays UNSIGNED' "$REPO_DIR/iso/sign-release.sh"; then
++        fail "sign-release.sh must warn loudly when unsigned"
++        return
++    fi
++    if ! grep -q 'PLACEHOLDER' "$REPO_DIR/iso/verify-iso.sh"; then
++        fail "verify-iso.sh must refuse the placeholder public key"
++        return
++    fi
++    if ! grep -q 'scarlix.update/v1' "$REPO_DIR/iso/update-manifest.sh"; then
++        fail "update-manifest.sh missing scarlix.update/v1 schema"
++        return
++    fi
++    if ! grep -q 'CycloneDX' "$REPO_DIR/iso/generate-sbom.sh"; then
++        fail "generate-sbom.sh must emit CycloneDX"
++        return
++    fi
++    if ! grep -q 'dry-run: nothing changed' \
++            "$REPO_DIR/iso/airootfs/usr/local/bin/scarlix-rollback"; then
++        fail "scarlix-rollback must default to dry-run"
++        return
++    fi
++    if ! bash "$REPO_DIR/iso/tests/test-slice-d.sh" >/dev/null 2>&1; then
++        fail "slice-d fixture tests failed"
++        return
++    fi
++    if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
++        fail "iso profile validation failed (v21.1 slice D)"
++        return
++    fi
++    pass "v21.1 slice D: signing/SBOM/update/rollback plumbing + fixture tests"
++}
++
+ # ===========================================================================
+ # Explicit schedule, verified against the defined check_* functions before
+ # execution — the summary reports the number of checks actually executed.
+@@ -6353,6 +6406,7 @@ SMOKE_CHECKS=(
+     check_58_bootlog_v21_1
+     check_59_ucode_v21_1
+     check_60_firstboot_v21_1
++    check_61_release_v21_1
+ )
+ 
+ run_check() {
