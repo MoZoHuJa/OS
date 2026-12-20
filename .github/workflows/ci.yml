@@ -8,6 +8,9 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  # v21.1 slice B: manual dispatch exists for the heavy iso-build job;
+  # ordinary jobs also run, which is harmless and sometimes useful.
+  workflow_dispatch:
   push:
     branches: [main, 'v*', '19.2.10.*', '19.2.11.*', '19.2.12.*', '19.2.13.*', '19.2.14.*']
     # v18.7.6 P1: trigger on tags (was: branches only → v18.7.6 tag push skipped CI)
@@ -847,11 +850,45 @@ jobs:
           echo "=== ALL INTEGRATION TESTS PASSED ==="
 
   iso-profile:
-    # v21.1 slice A: validate the archiso profile structure/policy only.
-    # Building the ISO (mkarchiso, root, Arch host) is slice B; this job
-    # must never claim a bootable image exists.
+    # v21.1 slice A/B: validate the archiso profile + Calamares config
+    # structure/policy on every PR. Building the ISO is the separate
+    # iso-build job below (manual/tag only — too heavy for every PR).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Validate ISO profile
         run: bash iso/validate-profile.sh
+
+  iso-build:
+    # v21.1 slice B: first real mkarchiso build + headless QEMU boot test.
+    # Manual dispatch and version tags only: the build downloads the full
+    # package set and compiles Calamares, which is far too heavy (and too
+    # network-dependent) for every pull request. The iso-profile job above
+    # guards the profile on every PR; this job is the build/boot proof.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ISO in privileged Arch container
+        # mkarchiso needs loop devices and bind mounts: privileged
+        # container via docker run (the workflow container: keyword
+        # cannot pass --privileged).
+        run: |
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE":/work -w /work \
+            archlinux:latest bash iso/build-iso.sh
+      - name: Boot test (QEMU headless, serial console)
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-system-x86
+          bash iso/boot-test.sh iso/out/*.iso
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: scarlixos-iso
+          path: |
+            iso/out/*.iso
+            iso/out/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error

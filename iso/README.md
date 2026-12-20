@@ -1,18 +1,33 @@
-# ScarLiXoS Arch ISO Alpha — archiso profile (v21.1 slice A)
+# ScarLiXoS Arch ISO Alpha — archiso profile (v21.1 slices A+B)
 
-First slice of v21.1: the profile skeleton. It defines what the ISO will
-contain and proves the profile is internally consistent; it does **not**
-yet produce a tested bootable image.
+Slice A defined the profile skeleton; slice B adds the Calamares
+installer configuration and the first real CI build. Until the
+`iso-build` CI job has run green, no tested bootable image exists.
 
-## Build (not yet verified)
+## Build
 
-Requires an Arch host (or Arch container) with `archiso` installed and
-root privileges for `mkarchiso`:
+In CI: run the `iso-build` job (Actions → CI → Run workflow, or push a
+`v*` tag). It builds Calamares, runs `mkarchiso` in a privileged Arch
+container, boot-tests the ISO in headless QEMU, and uploads the ISO +
+`SHA256SUMS` as an artifact. The job is manual/tag only — too heavy
+for every pull request; `iso-profile` validates the profile on PRs.
+
+Locally (Arch host or privileged Arch container, repository at /work):
 
 ```sh
-sudo pacman -S archiso
-sudo mkarchiso -v -w /tmp/scarlix-work -o out iso/
+bash iso/build-iso.sh
+bash iso/boot-test.sh iso/out/*.iso
 ```
+
+**Calamares is not in the Arch repositories** (checked 2026-12-20: only
+AUR carries it, and nothing in the image may depend on AUR). CI builds
+it from `iso/calamares/PKGBUILD` — pinned upstream 3.4.2 tarball with
+published SHA256 — into a build-only local repository. The installed
+system never sees that repository, and the installer removes Calamares
+and cage from the target. The live session runs the installer in a
+minimal cage Wayland kiosk (`scarlix-installer`); there is no desktop
+until v21.5. Installation is offline (unpacks the live squashfs);
+ScarliHQ provisioning stays with the first-run wizard (slice C).
 
 Validate without building (any Linux, offline):
 
@@ -30,9 +45,9 @@ bash iso/validate-profile.sh
   nothing ScarLiXoS needs may depend on AUR.
 - **Minimal package set**: bootable base, both kernels (`linux` +
   `linux-lts` fallback), firmware/microcode, Btrfs + snapper, networking,
-  Docker. No desktop/gaming (v21.5), no GPU drivers/CUDA (HW profiles,
-  slice C), no Calamares yet (slice B), no models (first-run download
-  with hash verification, slice C).
+  Docker, plus the Calamares installer and cage kiosk (slice B). No
+  desktop/gaming (v21.5), no GPU drivers/CUDA (HW profiles, slice C),
+  no models (first-run download with hash verification, slice C).
 - **Version from `../VERSION`** so the ISO label can never drift from the
   release it was built from.
 - **Enable symlink + exec bits are made at build time**, not stored in
@@ -62,9 +77,11 @@ and models are untouched by a system rollback.
 
 ## Remaining v21.1 slices
 
-- **B — Installer**: Calamares configuration/modules (partitions with the
-  layout above, optional disk encryption, user, GRUB, post-install
-  provisioning), first real `mkarchiso` build in CI, boot test in VM.
+- **B — Installer** (this slice): Calamares configuration/modules
+  (partitions with the layout above, optional LUKS, user, GRUB, minimal
+  post-install), own-built Calamares package, first real `mkarchiso`
+  build in CI, headless QEMU boot test. Proof exists only after the
+  `iso-build` job runs green.
 - **C — First-run + HW detection**: wizard (admin account/tokens, family
   profiles, network, starter model with hash check, self-test), GPU/CPU
   profiles (NVIDIA/AMD/Intel/CPU-only), support class A/B/C, HW report.

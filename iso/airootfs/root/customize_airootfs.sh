@@ -16,3 +16,4 @@ ln -sf ../scarlix-first-run.service \
 # First-run entry point must be executable in the image regardless of
 # the mode it had in git (profiledef file_permissions also pins this).
 chmod 0755 /usr/local/bin/scarlix-first-run
+chmod 0755 /usr/local/bin/scarlix-installer
