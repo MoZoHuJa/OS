@@ -1,0 +1,50 @@
+diff --git a/files/usr/local/bin/scarlix-smoke-test.sh b/files/usr/local/bin/scarlix-smoke-test.sh
+index 86523f1..f6edc4e 100755
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6066,6 +6066,37 @@ check_54_calamares_v21_1() {
+     pass "v21.1 Calamares: own-built package, offline config, btrfs layout, iso-build CI job"
+ }
+ 
++# check_55 — v21.1 slice C first-run wizard + HW detection: structured
++# HW report, A/B/C support class (A only via acceptance allowlist),
++# wizard opt-ins off by default, fixture tests offline.
++check_55_firstrun_v21_1() {
++    echo "--- [55] v21.1 first-run wizard + HW detection"
++    local f
++    for f in iso/airootfs/usr/local/bin/scarlix-hw-detect \
++             iso/airootfs/usr/local/bin/scarlix-first-run-wizard \
++             iso/airootfs/usr/local/bin/scarlix-first-run \
++             iso/tests/test-firstrun.sh; do
++        if [[ ! -f "$REPO_DIR/$f" ]]; then
++            fail "firstrun file missing: $f (v21.1 slice C)"
++            return
++        fi
++    done
++    if grep -qE 'useradd|usermod|curl|wget|pacman' \
++            "$REPO_DIR/iso/airootfs/usr/local/bin/scarlix-hw-detect"; then
++        fail "hw-detect must stay read-only (v21.1 slice C)"
++        return
++    fi
++    if ! grep -q 'hw-acceptance' "$REPO_DIR/iso/airootfs/usr/local/bin/scarlix-hw-detect"; then
++        fail "class A must require acceptance evidence (v21.1 slice C)"
++        return
++    fi
++    if ! bash "$REPO_DIR/iso/tests/test-firstrun.sh" >/dev/null 2>&1; then
++        fail "firstrun fixture tests failed (v21.1 slice C)"
++        return
++    fi
++    pass "v21.1 first-run: HW report + A/B/C class, wizard opt-ins off by default"
++}
++
+ # ===========================================================================
+ # Explicit schedule, verified against the defined check_* functions before
+ # execution — the summary reports the number of checks actually executed.
+@@ -6125,6 +6156,7 @@ SMOKE_CHECKS=(
+     check_52_hive_v21_3
+     check_53_iso_profile_v21_1
+     check_54_calamares_v21_1
++    check_55_firstrun_v21_1
+ )
+ 
+ run_check() {
