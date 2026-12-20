@@ -22,6 +22,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/api"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/authlimit"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/compute"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/deploy"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/fabric"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/gateway"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/guard"
@@ -1068,6 +1069,42 @@ func main() {
 		log.Printf("Hive enabled (/api/hive/agents|tasks|delegate|inbox|memory — state %s, memory=%v; scoped agent tokens, deterministic approval gate, audit without content)", stateFile, memSvc != nil)
 	} else {
 		log.Printf("Hive disabled; set SCARLIHQ_HIVE_ENABLED=true + SCARLIHQ_HIVE_FILE=<path> to enable (/api/hive/* — v21.3 slice D)")
+	}
+
+	// v21.5 slice A (roadmap §3.5, decision 12B): host-bridge deploy
+	// core — opt-in like every surface. Disabled (default),
+	// /api/deploy/* does not exist. Enabled requires the root-owned
+	// definitions directory and the state file; the audit JSONL path
+	// defaults next to the state file. No executor is wired yet
+	// (slice B host adapter), so approvals refuse fail-closed and
+	// proposals stay pending; nothing here touches docker.sock.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_DEPLOY_ENABLED")), "true") {
+		defsDir := strings.TrimSpace(os.Getenv("SCARLIHQ_DEPLOY_DEFINITIONS"))
+		stateFile := strings.TrimSpace(os.Getenv("SCARLIHQ_DEPLOY_STATE"))
+		if defsDir == "" || stateFile == "" {
+			log.Fatal("deploy enabled but SCARLIHQ_DEPLOY_DEFINITIONS and/or SCARLIHQ_DEPLOY_STATE is missing (root-owned definitions + state file, never guessed)")
+		}
+		defs, err := deploy.LoadDefinitions(defsDir)
+		if err != nil {
+			log.Fatalf("deploy definitions rejected: %v", err)
+		}
+		auditPath := strings.TrimSpace(os.Getenv("SCARLIHQ_DEPLOY_AUDIT"))
+		if auditPath == "" {
+			auditPath = stateFile + ".audit.jsonl"
+		}
+		deploySvc := &deploy.Service{
+			Definitions: defs,
+			StatePath:   stateFile,
+			AuditPath:   auditPath,
+			Audit: func(a deploy.AuditRecord) {
+				log.Printf("AUDIT deploy actor=%s action=%s service=%s op=%s proposal=%s outcome=%s", a.Actor, a.Action, a.ServiceID, a.Op, a.Proposal, a.Outcome)
+			},
+		}
+		deployHandler := &deploy.Handler{Svc: deploySvc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
+		deployHandler.RegisterRoutes(mux)
+		log.Printf("Deploy enabled (/api/deploy/catalogue|services|proposals — %d definitions from %s, state %s; typed operations only, admin approval gate, executor not wired yet so approvals refuse fail-closed)", len(defs), defsDir, stateFile)
+	} else {
+		log.Printf("Deploy disabled; set SCARLIHQ_DEPLOY_ENABLED=true + SCARLIHQ_DEPLOY_DEFINITIONS=<dir> + SCARLIHQ_DEPLOY_STATE=<path> to enable (/api/deploy/* — v21.5 slice A)")
 	}
 
 	apiHandler.RegisterRoutes(mux)
