@@ -37,9 +37,14 @@ bash iso/validate-profile.sh
 
 ## Decisions in this slice
 
-- **Bootloader: GRUB** for BIOS and UEFI. Broad hardware reach (4C),
-  dual-boot via os-prober, and Btrfs snapshot entries in one menu.
-  systemd-boot is UEFI-only and would exclude BIOS machines.
+- **Boot loaders: syslinux (BIOS) + GRUB (UEFI)** on the live medium —
+  the combination archiso supports (`bootmodes=('bios.syslinux'
+  'uefi.grub')`); archiso has no GRUB-for-BIOS boot mode, which the
+  first `iso-build` run (CI #501) proved by rejecting `bios.grub.*`.
+  Broad hardware reach (4C) is preserved; systemd-boot is UEFI-only
+  and would exclude BIOS machines. The **installed** system still gets
+  GRUB for BIOS and UEFI from Calamares: dual-boot via os-prober and
+  Btrfs snapshot entries in one menu.
 - **Arch repositories only** (`core`/`extra`/`multilib`). No EndeavourOS
   repo — the overlay is being retired (2B). No AUR helper in the image:
   nothing ScarLiXoS needs may depend on AUR.

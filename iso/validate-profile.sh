@@ -14,6 +14,7 @@ ok()  { echo "OK: $1"; }
 
 # --- structure -------------------------------------------------------------
 for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
+         syslinux/syslinux.cfg \
          calamares/PKGBUILD build-iso.sh boot-test.sh \
          airootfs/etc/calamares/settings.conf \
          airootfs/etc/calamares/branding/scarlix/branding.desc \
@@ -77,7 +78,7 @@ ok "version $iso_version matches VERSION"
 
 # --- package policy --------------------------------------------------------
 pkgs="$(grep -vE '^\s*#|^\s*$' "$ISO_DIR/packages.x86_64")"
-for required in base linux linux-firmware mkinitcpio-archiso grub \
+for required in base linux linux-firmware mkinitcpio-archiso grub syslinux \
                 btrfs-progs snapper networkmanager docker \
                 calamares cage qt6-wayland; do
     grep -qx "$required" <<<"$pkgs" || err "required package missing: $required"
@@ -110,12 +111,46 @@ for repo in core extra multilib; do
 done
 ok "pacman.conf: Arch core/extra/multilib only"
 
-# --- boot menu -------------------------------------------------------------
+# --- boot modes + menus ------------------------------------------------------
+# archiso boot modes (current, simplified names): bios.syslinux,
+# uefi.grub, uefi.systemd-boot. There is NO GRUB-for-BIOS mode: the
+# first iso-build run (CI #501) failed mkarchiso validation on
+# 'bios.grub.mbr'/'bios.grub.eltorito', which this validator had let
+# through. Deprecated granular names (bios.syslinux.mbr,
+# uefi-x64.grub.esp, ...) are rejected too so the profile cannot drift
+# back to names current archiso only upgrades with a warning.
+# uefi.grub and uefi.systemd-boot must not be combined (mkarchiso
+# rejects the pair).
+for mode in "${bootmodes[@]}"; do
+    case "$mode" in
+        bios.syslinux|uefi.grub|uefi.systemd-boot) ;;
+        *) err "invalid archiso bootmode: $mode" ;;
+    esac
+done
+printf '%s\n' "${bootmodes[@]}" | grep -qx 'bios.syslinux' \
+    || err "bootmodes must include bios.syslinux (BIOS machines, decision 4C)"
+printf '%s\n' "${bootmodes[@]}" | grep -qx 'uefi.grub' \
+    || err "bootmodes must include uefi.grub"
+if printf '%s\n' "${bootmodes[@]}" | grep -qx 'uefi.systemd-boot'; then
+    err "uefi.systemd-boot must not be combined with uefi.grub"
+fi
 grep -q '%ARCHISO_LABEL%' "$ISO_DIR/grub/grub.cfg" \
     || err "grub.cfg missing archiso label placeholder"
 grep -q 'vmlinuz-linux' "$ISO_DIR/grub/grub.cfg" \
     || err "grub.cfg has no linux entry"
-ok "grub menu"
+grep -q '%ARCHISO_LABEL%' "$ISO_DIR/syslinux/syslinux.cfg" \
+    || err "syslinux.cfg missing archiso label placeholder"
+grep -q '%INSTALL_DIR%' "$ISO_DIR/syslinux/syslinux.cfg" \
+    || err "syslinux.cfg missing install dir placeholder"
+grep -q 'vmlinuz-linux' "$ISO_DIR/syslinux/syslinux.cfg" \
+    || err "syslinux.cfg has no linux entry"
+grep -q 'vmlinuz-linux-lts' "$ISO_DIR/syslinux/syslinux.cfg" \
+    || err "syslinux.cfg has no linux-lts entry"
+grep -q 'console=ttyS0' "$ISO_DIR/syslinux/syslinux.cfg" \
+    || err "syslinux.cfg missing serial console for the CI boot test"
+grep -qE '^DEFAULT ' "$ISO_DIR/syslinux/syslinux.cfg" \
+    || err "syslinux.cfg has no DEFAULT entry (boot test must auto-boot)"
+ok "bootmodes bios.syslinux + uefi.grub, grub + syslinux menus"
 
 # --- first-run safety (slices A+C) -----------------------------------------
 # First-run stays read-only apart from its own report/markers: no
