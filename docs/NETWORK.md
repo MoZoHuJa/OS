@@ -13,7 +13,7 @@
 |--------|-----|------|
 | Router | 192.168.1.1 | WAN, DHCP, DNS |
 | SCARLIX PC (Main) | 192.168.1.100 | AI brain, Buzz, ScarliHQ |
-| HP Agent PC | 192.168.1.101 | Coding, Coolify, Nextcloud, Gitea |
+| HP Agent PC | 192.168.1.101 | Coding, Nextcloud, Gitea |
 | Admin PC | 192.168.1.10 | SSH, browser |
 | Family devices | 192.168.1.20-30 | User profiles |
 
@@ -37,7 +37,6 @@
 | buzz.scarlix.example.com | Buzz workspace | 3000 |
 | hermes.scarlix.example.com | Hermes Agent | 7999 |
 | git.scarlix.example.com | Gitea | 3000 |
-| coolify.scarlix.example.com | Coolify PaaS | 8000 |
 | files.scarlix.example.com | Nextcloud | 8080 |
 | photos.scarlix.example.com | Photoprism | 2342 |
 | ai.scarlix.example.com | ScarliHQ gateway (OpenAI API `/v1`, opt-in) | 8090 |
@@ -67,7 +66,6 @@
 |------|---------|
 | 8001 | OpenCode |
 | 3000 | Gitea |
-| 8000 | Coolify |
 | 8080 | Nextcloud |
 | 2342 | Photoprism |
 | 5678 | n8n |

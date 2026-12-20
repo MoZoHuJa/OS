@@ -29,10 +29,6 @@ git.scarlix.example.com {
   reverse_proxy hp-agent:3000
 }
 
-coolify.scarlix.example.com {
-  import authelia
-  reverse_proxy hp-agent:8000
-}
 
 files.scarlix.example.com {
   import authelia

@@ -1088,6 +1088,30 @@ func main() {
 		if err != nil {
 			log.Fatalf("deploy definitions rejected: %v", err)
 		}
+		// v21.5 slice B: signed catalogue packages merge into the
+		// definitions. A catalogue without trusted keys is refused;
+		// unsigned/tampered packages fail the whole load.
+		if catalogueDir := strings.TrimSpace(os.Getenv("SCARLIHQ_DEPLOY_CATALOGUE")); catalogueDir != "" {
+			keysPath := strings.TrimSpace(os.Getenv("SCARLIHQ_DEPLOY_TRUSTED_KEYS"))
+			if keysPath == "" {
+				log.Fatal("deploy catalogue set but SCARLIHQ_DEPLOY_TRUSTED_KEYS is missing (signed packages need trusted keys, never guessed)")
+			}
+			trusted, err := deploy.LoadTrustedKeys(keysPath)
+			if err != nil {
+				log.Fatalf("deploy trusted keys rejected: %v", err)
+			}
+			pkgs, pkgDefs, err := deploy.LoadCatalogue(catalogueDir, trusted)
+			if err != nil {
+				log.Fatalf("deploy catalogue rejected: %v", err)
+			}
+			for id, def := range pkgDefs {
+				if _, dup := defs[id]; dup {
+					log.Fatalf("deploy catalogue package %q duplicates a root-owned definition", id)
+				}
+				defs[id] = def
+			}
+			log.Printf("Deploy catalogue: %d signed packages verified from %s", len(pkgs), catalogueDir)
+		}
 		auditPath := strings.TrimSpace(os.Getenv("SCARLIHQ_DEPLOY_AUDIT"))
 		if auditPath == "" {
 			auditPath = stateFile + ".audit.jsonl"
@@ -1102,7 +1126,7 @@ func main() {
 		}
 		deployHandler := &deploy.Handler{Svc: deploySvc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
 		deployHandler.RegisterRoutes(mux)
-		log.Printf("Deploy enabled (/api/deploy/catalogue|services|proposals — %d definitions from %s, state %s; typed operations only, admin approval gate, executor not wired yet so approvals refuse fail-closed)", len(defs), defsDir, stateFile)
+		log.Printf("Deploy enabled (/api/deploy/catalogue|services|proposals — %d definitions from %s, state %s; typed operations only, admin approval gate, executor not wired yet so approvals refuse fail-closed; v21.5 slice B signed catalogue via SCARLIHQ_DEPLOY_CATALOGUE)", len(defs), defsDir, stateFile)
 	} else {
 		log.Printf("Deploy disabled; set SCARLIHQ_DEPLOY_ENABLED=true + SCARLIHQ_DEPLOY_DEFINITIONS=<dir> + SCARLIHQ_DEPLOY_STATE=<path> to enable (/api/deploy/* — v21.5 slice A)")
 	}

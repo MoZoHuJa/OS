@@ -1,0 +1,35 @@
+{
+  "schema": "scarlix.package/v1",
+  "id": "monitoring",
+  "version": "0.0.0",
+  "category": "monitoring",
+  "description": "Home monitoring (template) \u2014 TEMPLATE: pin a real digest, review permissions/licences, sign offline before use. Unsigned templates are refused by the catalogue loader.",
+  "publisher": "scarlix",
+  "definition": {
+    "id": "monitoring",
+    "name": "Monitoring",
+    "image": "REPLACE-ME/monitoring@sha256:REPLACE_WITH_REAL_DIGEST",
+    "ports": [],
+    "volumes": [
+      "monitoring-data"
+    ],
+    "permissions": [
+      "network.lan"
+    ],
+    "health_path": "/health"
+  },
+  "backup": {
+    "volumes": [
+      "monitoring-data"
+    ],
+    "note": "named-volume snapshot via deploy backup operation"
+  },
+  "licences": [
+    {
+      "name": "REPLACE-ME upstream licence",
+      "spdx": "MIT"
+    }
+  ],
+  "signer_key_id": "",
+  "signature": ""
+}
