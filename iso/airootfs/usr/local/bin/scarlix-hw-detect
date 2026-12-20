@@ -88,11 +88,16 @@ done
 # --- classification ---------------------------------------------------------
 # Profile = driver/inference family; class = support promise (1.5).
 case "$gpu_vendor" in
-    nvidia) profile="nvidia"; drivers="nvidia-open-dkms,nvidia-utils"; tier="t1+t2" ;;
-    amd)    profile="amd";    drivers="mesa,vulkan-radeon";        tier="t2" ;;
-    intel)  profile="intel";  drivers="mesa,vulkan-intel";         tier="t2-cpu" ;;
-    none)   profile="cpu-only"; drivers="mesa";                     tier="t2-cpu" ;;
-    *)      profile="unknown-gpu"; drivers="mesa";                  tier="t2-cpu" ;;
+    nvidia) profile="nvidia"; drivers="nvidia-open-dkms,nvidia-utils"; tier="t1+t2"
+            gaming_drivers="nvidia-utils,lib32-nvidia-utils" ;;
+    amd)    profile="amd";    drivers="mesa,vulkan-radeon";        tier="t2"
+            gaming_drivers="mesa,lib32-mesa,vulkan-radeon,lib32-vulkan-radeon" ;;
+    intel)  profile="intel";  drivers="mesa,vulkan-intel";         tier="t2-cpu"
+            gaming_drivers="mesa,lib32-mesa,vulkan-intel,lib32-vulkan-intel" ;;
+    none)   profile="cpu-only"; drivers="mesa";                     tier="t2-cpu"
+            gaming_drivers="mesa,lib32-mesa" ;;
+    *)      profile="unknown-gpu"; drivers="mesa";                  tier="t2-cpu"
+            gaming_drivers="mesa,lib32-mesa" ;;
 esac
 # Small VRAM degrades T1 to a smaller quantised model, never a failure.
 if [[ "$vram_mib" != "unknown" && "$vram_mib" -lt 8192 && "$profile" == "nvidia" ]]; then
@@ -135,6 +140,7 @@ disks=$disks
 net_ifaces=$net_ifaces
 profile=$profile
 recommended_drivers=$drivers
+gaming_drivers=$gaming_drivers
 inference_tier=$tier
 support_class=$class
 class_reasons=$reasons

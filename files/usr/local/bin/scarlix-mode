@@ -57,6 +57,33 @@ ensure_scarlix_net() {
 
 # P0 FIX v17.9.1: MODE assigned BEFORE flock check (was after → set -u crash)
 MODE="${1:-status}"
+# v21.5 slice D: transitions that would terminate foreign user
+# processes (steam/lutris) need explicit confirmation. Accepted:
+# --confirm-kill-games as $2, SCARLIX_CONFIRM_KILL_GAMES=1, or an
+# interactive yes on a TTY. Without it the switch aborts and the
+# state file is left unchanged. There is no silent kill anymore.
+CONFIRM_KILL_GAMES=0
+[[ "${2:-}" == "--confirm-kill-games" || "${SCARLIX_CONFIRM_KILL_GAMES:-0}" == "1" ]] && CONFIRM_KILL_GAMES=1
+confirm_stop_foreign_games() {
+  local running="" proc answer
+  for proc in steam lutris; do
+    pgrep -x "$proc" >/dev/null 2>&1 && running="${running} ${proc}"
+  done
+  [[ -z "$running" ]] && return 0
+  if [[ "$CONFIRM_KILL_GAMES" -ne 1 ]]; then
+    if [[ -t 0 ]]; then
+      read -r -p "Mode switch will stop:${running}. Continue? [y/N] " answer
+      [[ "$answer" == "y" || "$answer" == "Y" ]] || { log "Aborted: foreign game processes kept (${running})"; return 1; }
+    else
+      log "ERROR: refusing to stop foreign processes (${running}) without confirmation - re-run with --confirm-kill-games"
+      return 1
+    fi
+  fi
+  log "Stopping foreign game processes with confirmation:${running}"
+  for proc in steam lutris; do
+    pkill -TERM -x "$proc" 2>/dev/null || true
+  done
+}
 CURRENT_MODE=$(cat "$STATE_FILE" 2>/dev/null || echo "unknown")
 EXPERIMENTAL=0
 [ -f /etc/scarlix/.experimental ] && EXPERIMENTAL=1
@@ -930,7 +957,7 @@ case "$MODE" in
     fi
 
     log "Starting verified AI path..."
-    killall steam lutris 2>/dev/null || true
+    confirm_stop_foreign_games || exit 1
     # v18.5 P1: systemctl needs root — if user, try sudo
     if [ "$(id -u)" -eq 0 ]; then
       systemctl stop sunshine 2>/dev/null || true
@@ -1082,6 +1109,7 @@ case "$MODE" in
     ;;
   turbo)
     log "=== TURBO mode (SGLang + vLLM + BeeLlama, max) ==="
+    confirm_stop_foreign_games || exit 1
     # v18.8.1 P1: Stale-state repair parity (was: only game/creative had this.
     #   If current-mode=turbo and AI engines are already healthy, short-circuit
     #   instead of dump_vram + restart everything — saves VRAM churn.)
@@ -1226,7 +1254,7 @@ case "$MODE" in
     echo "  download-models.sh    — Download models"
     ;;
   *)
-    echo "Usage: scarlix-mode {ai|stop|game|creative|turbo|offline|tv|status|vram}"
+    echo "Usage: scarlix-mode {ai|stop|game|creative|turbo|offline|tv|status|vram} [--confirm-kill-games]"
     echo ""
     echo "  ai       — Verified AI path (SGLang T1 → vLLM profile → BeeLlama T2 CPU fallback)"
     echo "  stop     — Stop AI stack (no healthcheck restart)"

@@ -89,9 +89,7 @@ func (m *Mode) Request(mode string) error {
 // future caller that intentionally wants to bypass the retrying check (e.g. a forced
 // recovery tool).
 func (m *Mode) Set(mode string) error {
-	switch mode {
-	case "ai", "stop", "game", "creative", "turbo", "offline", "tv":
-	default:
+	if _, ok := Lookup(mode); !ok {
 		return fmt.Errorf("invalid mode: %s (valid: ai, stop, game, creative, turbo, offline, tv)", mode)
 	}
 
@@ -119,7 +117,12 @@ func (m *Mode) Set(mode string) error {
 	return nil
 }
 
-// AvailableModes returns all valid modes (must match scarlix-mode case statement).
+// AvailableModes returns all valid modes from the canonical
+// definitions table (definitions.go), which scarlix-mode mirrors.
 func (m *Mode) AvailableModes() []string {
-	return []string{"ai", "stop", "game", "creative", "turbo", "offline", "tv"}
+	ids := make([]string, 0, len(definitions))
+	for _, d := range definitions {
+		ids = append(ids, d.ID)
+	}
+	return ids
 }

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=ScarLiXoS Gamescope (Steam Big Picture)
+Comment=Steam Big Picture in a Gamescope session (v21.5 slice D)
+Exec=/usr/bin/gamescope -e -- /usr/bin/steam -tenfoot
+Type=Application
+DesktopNames=gamescope

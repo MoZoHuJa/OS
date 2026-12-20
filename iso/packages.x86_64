@@ -44,7 +44,6 @@ qt6-wayland
 # (both in Arch extra, verified 2026-12-20; noctalia per upstream docs),
 # greetd+tuigreet password login (no auto-login), minimal app set —
 # everything else comes from the signed catalogue (slice B).
-# Gaming (Gamescope/Steam/Sunshine) is slice D, not here.
 hyprland
 noctalia
 greetd
@@ -60,3 +59,20 @@ thunar
 foot
 noto-fonts
 wl-clipboard
+
+# Gaming (v21.5 slice D, decision 7C): Gamescope session + Steam.
+# gamescope is in Arch extra, steam/mangohud/gamemode lib32 variants
+# in multilib (enabled in iso/pacman.conf; verified 2026-12-20 via
+# archlinux.org and ArchWiki Steam). Sunshine is NOT here: it is
+# AUR-only on Arch, and nothing in the image may depend on AUR; the
+# bounded Sunshine path is documented in docs/MODES.md. GPU drivers
+# stay per HW profile (scarlix-hw-detect gaming_drivers), not baked
+# into the ISO for every vendor.
+gamescope
+steam
+mangohud
+lib32-mangohud
+gamemode
+lib32-gamemode
+vulkan-icd-loader
+lib32-vulkan-icd-loader

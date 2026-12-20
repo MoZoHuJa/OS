@@ -38,7 +38,9 @@ for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
          airootfs/etc/scarlix/desktop/obsidian-lattice.tokens.json \
          airootfs/usr/local/bin/scarlix-theme-import \
          airootfs/usr/local/bin/scarlix-bar \
-         tests/test-firstrun.sh tests/test-slice-d.sh tests/test-desktop.sh; do
+         tests/test-firstrun.sh tests/test-slice-d.sh tests/test-desktop.sh \
+         airootfs/usr/share/wayland-sessions/scarlix-gamescope.desktop \
+         tests/test-gaming.sh; do
     [[ -f "$ISO_DIR/$f" ]] || err "missing iso/$f"
 done
 # The enable symlink and exec bits are created at build time by the
@@ -433,8 +435,8 @@ ok "release plumbing: signing/SBOM/update/rollback (slice D)"
 for required in hyprland noctalia greetd greetd-tuigreet firefox thunar foot; do
     grep -qx "$required" <<<"$pkgs" || err "desktop package missing: $required"
 done
-if grep -qxE 'gamescope|steam|sunshine|niri' <<<"$pkgs"; then
-    err "gaming/second compositor in slice C profile (7C/2A: slice D, Hyprland only)"
+if grep -qxE 'sunshine|niri' <<<"$pkgs"; then
+    err "sunshine (AUR-only) or second compositor in profile (7C/2A)"
 fi
 if grep -q '^\[initial_session\]' "$ISO_DIR/airootfs/etc/greetd/config.toml"; then
     err "greetd initial_session present: auto-login is forbidden (5A)"
@@ -463,6 +465,22 @@ fi
 bash "$ISO_DIR/tests/test-desktop.sh" >/dev/null \
     || err "desktop fixture tests failed"
 ok "desktop: Hyprland+Noctalia, greetd password login, family profiles (slice C)"
+
+# --- gaming + modes (v21.5 slice D) -----------------------------------------
+# Gamescope/Steam session (7C), canonical mode definitions with GPU
+# arbitration, confirmation instead of killall, Sunshine without
+# privileged/host networking. Session UNVERIFIED until hardware.
+for required in gamescope steam mangohud lib32-mangohud gamemode lib32-gamemode; do
+    grep -qx "$required" <<<"$pkgs" || err "gaming package missing: $required"
+done
+grep -q '^Exec=/usr/bin/gamescope -e -- /usr/bin/steam -tenfoot$' \
+    "$ISO_DIR/airootfs/usr/share/wayland-sessions/scarlix-gamescope.desktop" \
+    || err "gamescope session must exec gamescope + steam -tenfoot"
+grep -q 'gaming_drivers=' "$ISO_DIR/airootfs/usr/local/bin/scarlix-hw-detect" \
+    || err "hw-detect must report per-profile gaming_drivers"
+bash "$ISO_DIR/tests/test-gaming.sh" >/dev/null \
+    || err "gaming fixture tests failed"
+ok "gaming: Gamescope/Steam session, modes, bounded Sunshine (slice D)"
 
 if [[ $fail -ne 0 ]]; then
     echo "ISO profile validation FAILED" >&2
