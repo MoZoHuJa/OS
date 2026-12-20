@@ -1,0 +1,60 @@
+diff --git a/files/usr/local/bin/scarlix-smoke-test.sh b/files/usr/local/bin/scarlix-smoke-test.sh
+index 9e1f10b..b2ecfb5 100755
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6376,6 +6376,47 @@ check_62_fabric_dialout_v21_4() {
+     pass "v21.4 slice A: dial-out core wired opt-in, fail-closed, no new dependency"
+ }
+ 
++
++# check_63 — v21.4 slice B iroh transport: Go adapter over a Unix
++# socket to the Rust sidecar (skeleton, uncompiled), ALPN pinned,
++# relay fail-closed (disabled default, public only when declared),
++# CP credential still required, no silent HTTP fallback.
++check_63_fabric_iroh_v21_4() {
++    echo "--- [63] v21.4 iroh transport"
++    local f
++    for f in scarlihq/internal/fabric/iroh.go \
++             scarlihq/internal/fabric/iroh_test.go \
++             scarlihq/iroh-sidecar/Cargo.toml \
++             scarlihq/iroh-sidecar/src/main.rs \
++             scarlihq/iroh-sidecar/README.md; do
++        if [[ ! -f "$REPO_DIR/$f" ]]; then
++            fail "missing $f (v21.4 slice B)"
++            return
++        fi
++    done
++    if ! grep -q 'scarlix/fabric/1' "$REPO_DIR/scarlihq/internal/fabric/iroh.go"; then
++        fail "iroh ALPN not pinned in Go adapter"
++        return
++    fi
++    if ! grep -q 'SCARLIHQ_FABRIC_IROH_SOCKET' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
++        fail "main.go does not wire the iroh sidecar socket"
++        return
++    fi
++    if ! grep -q 'SCARLIHQ_FABRIC_IROH_RELAY' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
++        fail "relay policy must be an explicit declaration"
++        return
++    fi
++    if grep -q 'iroh' "$REPO_DIR/scarlihq/go.mod"; then
++        fail "iroh must stay in the Rust sidecar, not a Go dependency"
++        return
++    fi
++    if ! grep -q 'UNVERIFIED' "$REPO_DIR/scarlihq/iroh-sidecar/README.md"; then
++        fail "sidecar skeleton must stay marked unverified until compiled"
++        return
++    fi
++    pass "v21.4 slice B: iroh adapter + sidecar skeleton, relay fail-closed"
++}
++
+ # ===========================================================================
+ # Explicit schedule, verified against the defined check_* functions before
+ # execution — the summary reports the number of checks actually executed.
+@@ -6443,6 +6484,7 @@ SMOKE_CHECKS=(
+     check_60_firstboot_v21_1
+     check_61_release_v21_1
+     check_62_fabric_dialout_v21_4
++    check_63_fabric_iroh_v21_4
+ )
+ 
+ run_check() {
