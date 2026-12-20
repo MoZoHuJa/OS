@@ -1,0 +1,52 @@
+diff --git a/files/usr/local/bin/scarlix-smoke-test.sh b/files/usr/local/bin/scarlix-smoke-test.sh
+index c1fa922..4dc36a6 100755
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6485,6 +6485,39 @@ check_65_fabric_acceptance_v21_4() {
+     pass "v21.4 slice D: acceptance matrix + simulation runner + checklist"
+ }
+ 
++# check_66 — v21.5 slice A host-bridge deploy core: root-owned
++# definitions, typed operations only, admin approval gate,
++# fail-closed without an executor, no docker.sock path.
++check_66_deploy_v21_5() {
++    echo "--- [66] v21.5 host-bridge deploy core"
++    local f
++    for f in scarlihq/internal/deploy/deploy.go \
++             scarlihq/internal/deploy/handler.go \
++             scarlihq/internal/deploy/deploy_test.go; do
++        if [[ ! -f "$REPO_DIR/$f" ]]; then
++            fail "missing $f (v21.5 slice A)"
++            return
++        fi
++    done
++    if ! grep -q 'SCARLIHQ_DEPLOY_ENABLED' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
++        fail "deploy must be opt-in via SCARLIHQ_DEPLOY_ENABLED"
++        return
++    fi
++    if ! grep -q 'ErrNoExecutor' "$REPO_DIR/scarlihq/internal/deploy/deploy.go"; then
++        fail "approval without an executor must refuse fail-closed"
++        return
++    fi
++    if ! grep -q 'DisallowUnknownFields' "$REPO_DIR/scarlihq/internal/deploy/handler.go"; then
++        fail "caller-supplied image/command/port fields must be rejected"
++        return
++    fi
++    if grep -q 'docker.sock' "$REPO_DIR/scarlihq/internal/deploy/handler.go"; then
++        fail "deploy handler must not reference docker.sock"
++        return
++    fi
++    pass "v21.5 slice A: deploy core + approval gate + fail-closed executor seam"
++}
++
+ # ===========================================================================
+ # Explicit schedule, verified against the defined check_* functions before
+ # execution — the summary reports the number of checks actually executed.
+@@ -6555,6 +6588,7 @@ SMOKE_CHECKS=(
+     check_63_fabric_iroh_v21_4
+     check_64_fabric_staging_v21_4
+     check_65_fabric_acceptance_v21_4
++    check_66_deploy_v21_5
+ )
+ 
+ run_check() {
