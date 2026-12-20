@@ -16,8 +16,18 @@ TIMEOUT="${BOOT_TIMEOUT:-300}"
 # empty tail in the job log). Without it, a temp log is used and removed.
 if [[ -n "${BOOT_LOG:-}" ]]; then
     LOG="$BOOT_LOG"
-    mkdir -p "$(dirname "$LOG")"
-    : > "$LOG"
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+    if ! : 2>/dev/null > "$LOG"; then
+        # Run #507: BOOT_LOG pointed into iso/out, created as root by
+        # the privileged build container, and the runner died on
+        # Permission denied before QEMU started. Never lose the boot
+        # test to log placement again: fall back to a temp log and
+        # say so loudly (CI uploads the BOOT_LOG path, so a fallback
+        # log is evidence in the job log/annotation only).
+        echo "WARNING: BOOT_LOG $LOG is not writable; falling back to a temp serial log" >&2
+        LOG="$(mktemp /tmp/scarlix-boot-serial.XXXXXX.log)"
+        trap 'rm -f "$LOG"' EXIT
+    fi
 else
     LOG="$(mktemp /tmp/scarlix-boot-serial.XXXXXX.log)"
     trap 'rm -f "$LOG"' EXIT
@@ -33,6 +43,14 @@ accel=()
 [[ -w /dev/kvm ]] && accel=(-enable-kvm -cpu host)
 
 echo "booting $ISO (timeout ${TIMEOUT}s, serial log $LOG)"
+# Record how QEMU ended: run #507 failed its whole step in 14s, so it
+# did not hang to the 300s timeout like #504 -- but the job log was not
+# readable without sign-in, so nobody could tell a fast guest reboot
+# (-no-reboot exits) from a QEMU/apt startup failure. Exit code, elapsed
+# time and log size distinguish those even from step timing alone, and
+# the annotation below surfaces the serial tail in the public checks UI.
+start_s=$SECONDS
+qemu_rc=0
 timeout "$TIMEOUT" qemu-system-x86_64 \
     "${accel[@]}" \
     -m 3072 -smp 2 \
@@ -41,7 +59,10 @@ timeout "$TIMEOUT" qemu-system-x86_64 \
     -display none \
     -serial "file:$LOG" \
     -monitor none \
-    -no-reboot || true
+    -no-reboot || qemu_rc=$?
+elapsed_s=$((SECONDS - start_s))
+log_bytes=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+echo "qemu exit=$qemu_rc elapsed=${elapsed_s}s serial_log_bytes=$log_bytes"
 
 if grep -q 'Linux version' "$LOG" && grep -q 'systemd\[1\]' "$LOG"; then
     echo "BOOT TEST PASSED: kernel and systemd reached on serial console"
@@ -49,5 +70,10 @@ if grep -q 'Linux version' "$LOG" && grep -q 'systemd\[1\]' "$LOG"; then
 else
     echo "BOOT TEST FAILED: kernel/systemd markers missing; serial log tail:" >&2
     tail -n 50 "$LOG" >&2 || true
+    if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+        # Annotations are visible without downloading logs/artifacts.
+        tail_text=$(tail -c 1500 "$LOG" 2>/dev/null | tr '\n' ' ' | sed 's/%/%25/g' || true)
+        echo "::error title=Boot test failed qemu_exit=$qemu_rc elapsed=${elapsed_s}s log_bytes=$log_bytes::${tail_text:-serial log empty}"
+    fi
     exit 1
 fi

@@ -180,6 +180,22 @@ for cfg in syslinux/syslinux.cfg grub/grub.cfg; do
 done
 grep -q 'BOOT_LOG' "$ISO_DIR/boot-test.sh" \
     || err "boot-test.sh must keep the serial log at BOOT_LOG for CI artifacts"
+# Run #507: BOOT_LOG inside iso/out (root-owned from the privileged
+# build container) killed the boot test before QEMU started. The
+# fallback in boot-test.sh is a safety net, not the plan: CI must
+# point BOOT_LOG at runner-owned storage and upload it from there.
+grep -q 'not writable; falling back' "$ISO_DIR/boot-test.sh" \
+    || err "boot-test.sh missing unwritable-BOOT_LOG fallback (run #507)"
+CI_YML="$ISO_DIR/../.github/workflows/ci.yml"
+if [[ -f "$CI_YML" ]]; then
+    grep -qF 'BOOT_LOG=${{ runner.temp }}/boot-serial.log' "$CI_YML" \
+        || err "ci.yml must set BOOT_LOG under runner.temp, not iso/out (run #507)"
+    if grep -q 'iso/out/boot-serial.log' "$CI_YML"; then
+        err "ci.yml still references iso/out/boot-serial.log (root-owned, run #507)"
+    fi
+    grep -q 'scarlixos-boot-log' "$CI_YML" \
+        || err "ci.yml missing standalone scarlixos-boot-log artifact"
+fi
 ok "bootmodes bios.syslinux + uefi.grub, grub + syslinux menus, absolute boot paths + serial"
 
 # --- first-run safety (slices A+C) -----------------------------------------
