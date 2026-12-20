@@ -8,15 +8,15 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  # v21.1 slice B: manual dispatch exists for the heavy iso-build job;
+  # ordinary jobs also run, which is harmless and sometimes useful.
+  workflow_dispatch:
   push:
     branches: [main, 'v*', '19.2.10.*', '19.2.11.*', '19.2.12.*', '19.2.13.*', '19.2.14.*']
     # v18.7.6 P1: trigger on tags (was: branches only → v18.7.6 tag push skipped CI)
     tags: ['v*']
   pull_request:
     branches: [main, '19.2.10.G1', '19.2.11.P4']
-  # v21.1 slice B: manual dispatch exists for the heavy iso-build job;
-  # ordinary jobs also run, which is harmless and sometimes useful.
-  workflow_dispatch:
 
 jobs:
   shellcheck:
