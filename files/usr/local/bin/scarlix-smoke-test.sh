@@ -6167,6 +6167,41 @@ check_57_boottest_v21_1() {
     pass "v21.1 boot test: absolute syslinux paths, SERIAL + earlyprintk, boot log kept"
 }
 
+# check_58 — v21.1 boot log path: run #507 died in 14s because
+# BOOT_LOG pointed into iso/out, created as root by the privileged
+# build container, and the runner could not write the serial log.
+# BOOT_LOG must live under runner.temp, the boot log must upload as
+# its own small artifact, and boot-test must fall back loudly if
+# BOOT_LOG is unwritable instead of dying before QEMU starts.
+check_58_bootlog_v21_1() {
+    echo "--- [58] v21.1 boot log path + observability"
+    if grep -q 'iso/out/boot-serial.log' "$REPO_DIR/.github/workflows/ci.yml"; then
+        fail "ci.yml still points BOOT_LOG into root-owned iso/out (run #507)"
+        return
+    fi
+    if ! grep -qF 'BOOT_LOG=${{ runner.temp }}/boot-serial.log' "$REPO_DIR/.github/workflows/ci.yml"; then
+        fail "ci.yml does not set BOOT_LOG under runner.temp (run #507)"
+        return
+    fi
+    if ! grep -q 'scarlixos-boot-log' "$REPO_DIR/.github/workflows/ci.yml"; then
+        fail "ci.yml missing standalone scarlixos-boot-log artifact"
+        return
+    fi
+    if ! grep -q 'not writable; falling back' "$REPO_DIR/iso/boot-test.sh"; then
+        fail "boot-test.sh missing unwritable-BOOT_LOG fallback (run #507)"
+        return
+    fi
+    if ! grep -q 'qemu exit=' "$REPO_DIR/iso/boot-test.sh"; then
+        fail "boot-test.sh does not report qemu exit/elapsed/log size"
+        return
+    fi
+    if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
+        fail "iso profile validation failed (v21.1 boot log path)"
+        return
+    fi
+    pass "v21.1 boot log: runner.temp BOOT_LOG, standalone artifact, fallback + observability"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6229,6 +6264,7 @@ SMOKE_CHECKS=(
     check_55_firstrun_v21_1
     check_56_bootmodes_v21_1
     check_57_boottest_v21_1
+    check_58_bootlog_v21_1
 )
 
 run_check() {
