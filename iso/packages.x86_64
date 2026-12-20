@@ -1,7 +1,7 @@
 # ScarLiXoS ISO Alpha — minimal bootable base + ScarLiXoS prerequisites.
 # Deliberately NOT here: endeavouros-* (overlay being retired), yay/AUR
 # helpers (nothing in the image may depend on AUR), desktop/gaming stack
-# (v21.5), GPU drivers and CUDA (HW
+# GPU drivers and CUDA (HW
 # profiles, slice C), models (downloaded with hash verification, first-run).
 base
 linux
@@ -39,3 +39,24 @@ neovim
 calamares
 cage
 qt6-wayland
+
+# Desktop (v21.5 slice C, decisions 1B/2A/5A/6A): Hyprland + Noctalia
+# (both in Arch extra, verified 2026-12-20; noctalia per upstream docs),
+# greetd+tuigreet password login (no auto-login), minimal app set —
+# everything else comes from the signed catalogue (slice B).
+# Gaming (Gamescope/Steam/Sunshine) is slice D, not here.
+hyprland
+noctalia
+greetd
+greetd-tuigreet
+xdg-desktop-portal-hyprland
+xdg-user-dirs
+pipewire
+pipewire-pulse
+wireplumber
+polkit
+firefox
+thunar
+foot
+noto-fonts
+wl-clipboard
