@@ -67,8 +67,8 @@ for pkg in hyprland noctalia greetd greetd-tuigreet firefox thunar foot; do
     check "package $pkg in ISO profile" \
         "grep -qx '$pkg' '$ISO_DIR/packages.x86_64'"
 done
-check "no gaming stack yet (7C, slice D)" \
-    "! grep -qxE 'gamescope|steam|sunshine' '$ISO_DIR/packages.x86_64'"
+check "no sunshine/niri in ISO (7C/2A, slice D)" \
+    "! grep -qxE 'sunshine|niri' '$ISO_DIR/packages.x86_64'"
 check "skel hyprland starts noctalia" \
     "grep -q 'exec-once = noctalia' '$ISO_DIR/airootfs/etc/skel/.config/hypr/hyprland.conf'"
 check "skel noctalia settings are per-user JSON" \

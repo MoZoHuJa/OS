@@ -6590,8 +6590,8 @@ check_68_desktop_v21_5() {
         fail "docker group must not be a family default (1B)"
         return
     fi
-    if grep -qxE 'gamescope|steam|sunshine|niri' "$REPO_DIR/iso/packages.x86_64"; then
-        fail "gaming/second compositor belongs to slice D (7C/2A)"
+    if grep -qxE 'sunshine|niri' "$REPO_DIR/iso/packages.x86_64"; then
+        fail "sunshine (AUR-only) or second compositor in ISO (7C/2A)"
         return
     fi
     if ! bash "$REPO_DIR/iso/tests/test-desktop.sh" >/dev/null; then
@@ -6599,6 +6599,55 @@ check_68_desktop_v21_5() {
         return
     fi
     pass "v21.5 slice C: family desktop, password login, SUDP themes, typed bar"
+}
+
+
+# check_69 — v21.5 slice D gaming + modes: Gamescope/Steam session,
+# canonical mode definitions with GPU arbitration, confirmation
+# instead of killall, Sunshine without privileged/host networking.
+check_69_gaming_v21_5() {
+    echo "--- [69] v21.5 gaming + modes (Gamescope/Steam, arbitration)"
+    local f
+    for f in iso/airootfs/usr/share/wayland-sessions/scarlix-gamescope.desktop \
+             iso/tests/test-gaming.sh \
+             docs/MODES.md \
+             scarlihq/internal/scarlix_mode/definitions.go \
+             scarlihq/internal/scarlix_mode/definitions_test.go; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "missing $f (v21.5 slice D)"
+            return
+        fi
+    done
+    for pkg in gamescope steam mangohud lib32-mangohud gamemode lib32-gamemode; do
+        if ! grep -qx "$pkg" "$REPO_DIR/iso/packages.x86_64"; then
+            fail "gaming package missing: $pkg (v21.5 slice D)"
+            return
+        fi
+    done
+    if grep -q 'killall' "$REPO_DIR/files/usr/local/bin/scarlix-mode"; then
+        fail "scarlix-mode must not killall foreign processes (slice D)"
+        return
+    fi
+    if ! grep -q -- '--confirm-kill-games' "$REPO_DIR/files/usr/local/bin/scarlix-mode"; then
+        fail "scarlix-mode confirmation flag missing (slice D)"
+        return
+    fi
+    if grep -qE '^[[:space:]]+(network_mode:|privileged:)' "$REPO_DIR/gaming/docker-compose.yml"; then
+        fail "sunshine-tv must have no host networking / privileged (7C)"
+        return
+    fi
+    local mode
+    for mode in ai game creative tv offline; do
+        if ! grep -q "^| $mode |" "$REPO_DIR/docs/MODES.md"; then
+            fail "docs/MODES.md missing mode row: $mode (slice D)"
+            return
+        fi
+    done
+    if ! bash "$REPO_DIR/iso/tests/test-gaming.sh" >/dev/null; then
+        fail "gaming fixture tests failed (v21.5 slice D)"
+        return
+    fi
+    pass "v21.5 slice D: Gamescope/Steam, mode arbitration, bounded Sunshine"
 }
 
 # ===========================================================================
@@ -6674,6 +6723,7 @@ SMOKE_CHECKS=(
     check_66_deploy_v21_5
     check_67_packages_v21_5
     check_68_desktop_v21_5
+    check_69_gaming_v21_5
 )
 
 run_check() {

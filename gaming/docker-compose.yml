@@ -33,7 +33,17 @@ services:
     image: lizardbyte/sunshine:master-ubuntu-24.04@sha256:5c790c79df9b680a1c57e3454ed829c09f405eafbafe205675d832e4420aba7b
     container_name: sunshine-tv
     restart: unless-stopped
-    network_mode: host
+    # v21.5 slice D (7C): no host networking. Sunshine ports are
+    # published explicitly; mDNS discovery does not cross the bridge
+    # network, so pair Moonlight by host IP. Ports are LAN-facing by
+    # design (TV streaming) - do not expose them to the internet.
+    ports:
+      - "47984:47984/tcp"
+      - "47989:47989/tcp"
+      - "48010:48010/tcp"
+      - "47998-48000:47998-48000/udp"
+      - "48002:48002/udp"
+      - "48010:48010/udp"
     volumes:
       - ./sunshine/config:/config
       - /tmp/.X11-unix:/tmp/.X11-unix
@@ -45,9 +55,12 @@ services:
     # above and SYS_ADMIN for input/display plumbing. HW VERIFICATION
     # OPEN: confirm TV-mode streaming + virtual input on the target
     # host; if a capability is missing, add the single cap, do not
-    # restore privileged. network_mode: host stays for now (mDNS
-    # discovery + dynamic UDP ports); moving to published ports is an
-    # operator decision documented in the v21.0 security proposal.
+    # restore privileged. v21.5 slice D removed host networking
+    # (published ports above). Bounded exception that remains:
+    # cap SYS_ADMIN + explicit devices, opt-in tv profile only,
+    # no-new-privileges. HW VERIFICATION OPEN for streaming/input
+    # without host networking; if a capability is missing, add the
+    # single cap, do not restore privileged or host networking.
     cap_add: [SYS_ADMIN]
     security_opt: [no-new-privileges:true]
     profiles: [tv]
