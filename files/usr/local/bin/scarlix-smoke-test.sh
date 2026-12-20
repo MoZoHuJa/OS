@@ -6202,6 +6202,45 @@ check_58_bootlog_v21_1() {
     pass "v21.1 boot log: runner.temp BOOT_LOG, standalone artifact, fallback + observability"
 }
 
+# check_59 — v21.1 ucode boot entries: run #510 looped in syslinux on
+# missing /scarlix/boot/intel-ucode.img. The intel-ucode/amd-ucode
+# packages were already present; current Arch embeds microcode into
+# initramfs via the mkinitcpio 'microcode' hook and mkarchiso does
+# not place *-ucode.img on the ISO. Boot entries must reference only
+# initramfs, and the packages + hook must stay.
+check_59_ucode_v21_1() {
+    echo "--- [59] v21.1 ucode boot entries (initramfs only)"
+    if grep -vE '^\s*#' "$REPO_DIR/iso/syslinux/syslinux.cfg" | grep -q -- '-ucode.img'; then
+        fail "syslinux.cfg references *-ucode.img, absent from the ISO (run #510)"
+        return
+    fi
+    if grep -vE '^\s*#' "$REPO_DIR/iso/grub/grub.cfg" | grep -q -- '-ucode.img'; then
+        fail "grub.cfg references *-ucode.img, absent from the ISO (run #510)"
+        return
+    fi
+    if ! grep -qF 'INITRD /%INSTALL_DIR%/boot/x86_64/initramfs-linux.img' "$REPO_DIR/iso/syslinux/syslinux.cfg"; then
+        fail "syslinux.cfg missing initramfs-only INITRD entry (run #510)"
+        return
+    fi
+    if ! grep -qx 'intel-ucode' "$REPO_DIR/iso/packages.x86_64"; then
+        fail "packages.x86_64 missing intel-ucode (microcode hook input)"
+        return
+    fi
+    if ! grep -qx 'amd-ucode' "$REPO_DIR/iso/packages.x86_64"; then
+        fail "packages.x86_64 missing amd-ucode (microcode hook input)"
+        return
+    fi
+    if ! grep -q 'microcode' "$REPO_DIR/iso/airootfs/etc/mkinitcpio.conf.d/archiso.conf"; then
+        fail "mkinitcpio archiso.conf missing microcode hook"
+        return
+    fi
+    if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
+        fail "iso profile validation failed (v21.1 ucode boot entries)"
+        return
+    fi
+    pass "v21.1 ucode: initramfs-only boot entries, microcode packages + hook kept"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6265,6 +6304,7 @@ SMOKE_CHECKS=(
     check_56_bootmodes_v21_1
     check_57_boottest_v21_1
     check_58_bootlog_v21_1
+    check_59_ucode_v21_1
 )
 
 run_check() {
