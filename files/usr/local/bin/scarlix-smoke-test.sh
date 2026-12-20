@@ -6021,6 +6021,51 @@ check_53_iso_profile_v21_1() {
     pass "v21.1 ISO profile: archiso skeleton, Arch-only repos, report-only first-run"
 }
 
+# check_54 — v21.1 slice B Calamares installer + CI ISO build: own-built
+# Calamares (not in Arch extra, never AUR), offline config with the README
+# Btrfs layout, iso-build job manual/tag only. The ISO build/boot proof
+# itself runs in CI, not here.
+check_54_calamares_v21_1() {
+  echo "--- [54] v21.1 Calamares config + iso-build CI job"
+  local f
+  for f in iso/calamares/PKGBUILD \
+        iso/build-iso.sh \
+        iso/boot-test.sh \
+        iso/airootfs/etc/calamares/settings.conf \
+        iso/airootfs/etc/calamares/modules/mount.conf \
+        iso/airootfs/etc/calamares/modules/partition.conf \
+        iso/airootfs/etc/calamares/modules/users.conf \
+        iso/airootfs/etc/calamares/modules/bootloader.conf \
+        iso/airootfs/etc/calamares/modules/packages.conf \
+        iso/airootfs/usr/local/bin/scarlix-installer; do
+    if [[ ! -f "$REPO_DIR/$f" ]]; then
+      fail "calamares file missing: $f (v21.1 slice B)"
+      return
+    fi
+  done
+  if ! grep -qx 'calamares' "$REPO_DIR/iso/packages.x86_64"; then
+    fail "calamares missing from ISO packages (v21.1 slice B)"
+    return
+  fi
+  if grep -qiE 'aur\.archlinux|endeavour' "$REPO_DIR/iso/calamares/PKGBUILD"; then
+    fail "calamares PKGBUILD references AUR/EndeavourOS (v21.1 slice B)"
+    return
+  fi
+  if ! grep -q 'iso-build:' "$REPO_DIR/.github/workflows/ci.yml"; then
+    fail "iso-build CI job missing (v21.1 slice B)"
+    return
+  fi
+  if ! grep -q 'workflow_dispatch' "$REPO_DIR/.github/workflows/ci.yml"; then
+    fail "iso-build must stay manual/tag only (workflow_dispatch missing)"
+    return
+  fi
+  if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
+    fail "iso profile + calamares validation failed (v21.1 slice B)"
+    return
+  fi
+  pass "v21.1 Calamares: own-built package, offline config, btrfs layout, iso-build CI job"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6079,6 +6124,7 @@ SMOKE_CHECKS=(
     check_51_scarlinote_v21_3
     check_52_hive_v21_3
     check_53_iso_profile_v21_1
+  check_54_calamares_v21_1
 )
 
 run_check() {
