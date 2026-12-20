@@ -50,6 +50,11 @@ type Endpoint struct {
 	NodeID       string
 	BaseURL      string
 	LatencyClass string
+	// Scheme is "http", "https" or "iroh" (slice B). For iroh
+	// endpoints BaseURL is the declaration "iroh://<node-id>" and
+	// IrohNodeID is the 64-hex iroh endpoint identity.
+	Scheme     string
+	IrohNodeID string
 }
 
 // ParseEndpoints parses the operator declaration
@@ -89,13 +94,26 @@ func ParseEndpoints(decl string) ([]Endpoint, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fabric: dial-out endpoint for node %s: %w", nodeID, err)
 		}
+		if u.Scheme == "iroh" {
+			// Slice B: iroh://<64-hex endpoint identity>, nothing
+			// else. The identity is a public key, not a credential;
+			// the CP secret still rides every call.
+			if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Port() != "" || (u.Path != "" && u.Path != "/") {
+				return nil, fmt.Errorf("fabric: iroh endpoint for node %s: want exactly iroh://<64-hex-node-id>", nodeID)
+			}
+			if !validIrohNodeID(u.Host) {
+				return nil, fmt.Errorf("fabric: iroh endpoint for node %s: node id %q is not 64 lowercase hex characters", nodeID, u.Host)
+			}
+			out = append(out, Endpoint{NodeID: nodeID, BaseURL: "iroh://" + u.Host, Scheme: "iroh", IrohNodeID: u.Host})
+			continue
+		}
 		if u.Scheme != "http" && u.Scheme != "https" {
-			return nil, fmt.Errorf("fabric: dial-out endpoint for node %s: scheme %q refused (http/https only; iroh arrives in slice B)", nodeID, u.Scheme)
+			return nil, fmt.Errorf("fabric: dial-out endpoint for node %s: scheme %q refused (http/https/iroh only)", nodeID, u.Scheme)
 		}
 		if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return nil, fmt.Errorf("fabric: dial-out endpoint for node %s: URL must be scheme://host[:port][/path] without userinfo, query or fragment", nodeID)
 		}
-		out = append(out, Endpoint{NodeID: nodeID, BaseURL: strings.TrimRight(rawURL, "/")})
+		out = append(out, Endpoint{NodeID: nodeID, BaseURL: strings.TrimRight(rawURL, "/"), Scheme: u.Scheme})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("fabric: dial-out endpoint declaration has no entries")

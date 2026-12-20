@@ -448,8 +448,8 @@ func main() {
 		// declaration or a missing credential is fatal (fail-closed):
 		// silently not polling a node the operator declared would hide
 		// exactly the failure dial-out exists to surface. Read-only in
-		// slice A: health + inventory into the observational registry;
-		// the iroh transport replaces the HTTP factory in slice B.
+		// health + inventory into the observational registry; iroh
+		// endpoints (slice B) route via the sidecar, http/https direct.
 		if decl := strings.TrimSpace(os.Getenv("SCARLIHQ_FABRIC_DIALOUT_ENDPOINTS")); decl != "" {
 			cpSecret := strings.TrimSpace(os.Getenv("SCARLIHQ_FABRIC_CP_SECRET"))
 			if cpSecret == "" {
@@ -462,7 +462,27 @@ func main() {
 			for i := range endpoints {
 				endpoints[i].LatencyClass = latency[endpoints[i].NodeID]
 			}
-			poller, err := fabric.NewPoller(fabricReg, endpoints, fabric.HTTPTransportFactory(cpSecret, 15*time.Second), 0)
+			// v21.4 slice B: iroh endpoints go through the Rust
+			// sidecar (Unix socket); http/https keep the HTTP
+			// factory. Relay policy is fail-closed: disabled
+			// unless SCARLIHQ_FABRIC_IROH_RELAY declares otherwise.
+			var irohFactory fabric.TransportFactory
+			if fabric.HasIrohEndpoints(endpoints) {
+				socket := strings.TrimSpace(os.Getenv("SCARLIHQ_FABRIC_IROH_SOCKET"))
+				if socket == "" {
+					log.Fatal("fabric dial-out declares iroh endpoints but SCARLIHQ_FABRIC_IROH_SOCKET is missing (the scarlix-iroh-sidecar Unix socket; no silent HTTP fallback)")
+				}
+				relay, err := fabric.ParseRelayPolicy(os.Getenv("SCARLIHQ_FABRIC_IROH_RELAY"))
+				if err != nil {
+					log.Fatalf("fabric iroh relay policy refused: %v (fail closed)", err)
+				}
+				irohFactory, err = fabric.IrohTransportFactory(socket, cpSecret, relay, 15*time.Second)
+				if err != nil {
+					log.Fatalf("fabric iroh transport wiring failed: %v (fail closed)", err)
+				}
+				log.Printf("Fabric iroh transport enabled (sidecar socket %s, relay %s, ALPN %s)", socket, relay, fabric.IrohALPN)
+			}
+			poller, err := fabric.NewPoller(fabricReg, endpoints, fabric.MixedTransportFactory(fabric.HTTPTransportFactory(cpSecret, 15*time.Second), irohFactory), 0)
 			if err != nil {
 				log.Fatalf("fabric dial-out wiring failed: %v (fail closed)", err)
 			}
