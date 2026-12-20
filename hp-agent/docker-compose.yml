@@ -50,44 +50,11 @@ services:
       postgres: { condition: service_healthy }
     networks: [scarlix-net]
 
-  coolify:
-    # v19.4.2 P0: 4.0.30 tag was pruned upstream (registry 404 → pull fail on
-    #   clean deploy). Rung 1/2 of the audit ladder (§3): 4.0.30 → 4.3.1 → 4.4.0.
-    #   4.3.1 is a bugfix-only release (changelog verified 2026-10-21). Docker
-    #   Hub prunes old coolify tags aggressively — digest pinned for immutability.
-    #   Privileged context (docker.sock:ro): back up ./coolify/data + pg_dump
-    #   before `docker compose pull`; verify UI + managed apps after upgrade;
-    #   rollback = restore backup + re-pin (old image in local cache).
-    image: coollabsio/coolify:4.3.1@sha256:c054910edd0b4f56de17bacfbe2a501e06ccdfdb4df2e284ca09d49916c7cf32
-    container_name: coolify
-    restart: unless-stopped
-    # v21.0 (audit V2): Coolify mounts docker.sock — the :ro flag does
-    # NOT restrict the Docker API, so this container is root-equivalent
-    # on the host. It is now OPT-IN via the "coolify" profile (before,
-    # it started with every hp-agent stack bring-up):
-    #   docker compose --profile coolify up -d coolify
-    # Roadmap decision 12B replaces it with the own host-bridge deploy
-    # in v21.5; until then enable it only deliberately.
-    profiles: [coolify]
-    ports:
-      - "100.64.0.2:8000:8000"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./coolify/data:/data
-    environment:
-      - APP_ID=scarlix-coolify
-      - APP_KEY=${COOLIFY_APP_KEY}
-      - DB_CONNECTION=pgsql
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_DATABASE=coolify
-      - DB_USERNAME=coolify
-      - DB_PASSWORD=${COOLIFY_DB_PASSWORD}
-      - REDIS_HOST=redis
-      - REDIS_PASSWORD=${REDIS_PASSWORD}
-    depends_on:
-      postgres: { condition: service_healthy }
-    networks: [scarlix-net]
+  # v21.5 slice B (decision 12B): Coolify removed. It mounted
+  # docker.sock (root-equivalent); services are deployed through
+  # the own host-bridge deploy with signed catalogue packages.
+  # Migration: docs/MIGRATION-v21.5-deploy.md. Existing ./coolify
+  # data on the host is NOT deleted by this change.
 
   nextcloud:
     # v19.4.2 P1: 29 → 30 — rung 1/6 of the mandatory Nextcloud ladder (audit

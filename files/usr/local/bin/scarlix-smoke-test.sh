@@ -544,7 +544,6 @@ check_07_registry() {
     local -a pins=(
         "dockerhub|lmsysorg/sglang|v0.4.9.post6-cu128-b200|"
         "dockerhub|fedirz/faster-whisper-server|sha-307e23f-cuda|"
-        "dockerhub|coollabsio/coolify|4.3.1|sha256:c054910edd0b4f56de17bacfbe2a501e06ccdfdb4df2e284ca09d49916c7cf32"
         "dockerhub|lizardbyte/sunshine|master-ubuntu-24.04|sha256:5c790c79df9b680a1c57e3454ed829c09f405eafbafe205675d832e4420aba7b"
         "dockerhub|crowdsecurity/crowdsec|v1.8.1|sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a"
         "dockerhub|headscale/headscale|0.26.0|sha256:7e6439473c299cde05ff9215fe4e2ae9d83361504876fac0eb8e10f55128838d"
@@ -6518,6 +6517,47 @@ check_66_deploy_v21_5() {
     pass "v21.5 slice A: deploy core + approval gate + fail-closed executor seam"
 }
 
+# check_67 — v21.5 slice B signed packages + catalogue, Coolify and
+# docker.sock out of every default path (decision 12B).
+check_67_packages_v21_5() {
+    echo "--- [67] v21.5 signed packages, catalogue, Coolify removed"
+    local f
+    for f in scarlihq/internal/deploy/package.go \
+             scarlihq/internal/deploy/package_test.go \
+             deploy/catalogue/README.md \
+             deploy/catalogue/media.package.json.template \
+             deploy/catalogue/files.package.json.template \
+             deploy/catalogue/notes.package.json.template \
+             deploy/catalogue/monitoring.package.json.template \
+             docs/MIGRATION-v21.5-deploy.md; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "missing $f (v21.5 slice B)"
+            return
+        fi
+    done
+    if ! grep -q 'scarlix.package/v1' "$REPO_DIR/scarlihq/internal/deploy/package.go"; then
+        fail "package schema scarlix.package/v1 missing"
+        return
+    fi
+    if ! grep -q 'SCARLIHQ_DEPLOY_CATALOGUE' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
+        fail "catalogue must be opt-in via SCARLIHQ_DEPLOY_CATALOGUE"
+        return
+    fi
+    if grep -qE '^[[:space:]]*coolify:' "$REPO_DIR/hp-agent/docker-compose.yml"; then
+        fail "coolify service must be removed (v21.5 slice B)"
+        return
+    fi
+    if [[ -f "$REPO_DIR/docker/docker-socket-proxy.yml" ]]; then
+        fail "docker socket proxy must be removed (v21.5 slice B)"
+        return
+    fi
+    if grep -rln '/var/run/docker.sock' --include='*.yml' "$REPO_DIR" 2>/dev/null | grep -qv '/.github/'; then
+        fail "no compose file may mount docker.sock (v21.5 slice B)"
+        return
+    fi
+    pass "v21.5 slice B: signed packages + catalogue templates, Coolify/docker.sock removed"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6589,6 +6629,7 @@ SMOKE_CHECKS=(
     check_64_fabric_staging_v21_4
     check_65_fabric_acceptance_v21_4
     check_66_deploy_v21_5
+    check_67_packages_v21_5
 )
 
 run_check() {

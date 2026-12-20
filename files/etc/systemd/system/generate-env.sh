@@ -91,8 +91,6 @@ gen_if_missing "POSTGRES_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP
 gen_if_missing "NEXTCLOUD_ROOT_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
 gen_if_missing "NEXTCLOUD_DB_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
 gen_if_missing "GITEA_DB_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
-gen_if_missing "COOLIFY_DB_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
-gen_if_missing "COOLIFY_APP_KEY" "$(openssl rand -hex 32)" >> "$SECRETS_TMP"
 gen_if_missing "N8N_DB_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
 gen_if_missing "REDIS_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"
 gen_if_missing "GRAFANA_PASSWORD" "$(openssl rand -base64 24)" >> "$SECRETS_TMP"

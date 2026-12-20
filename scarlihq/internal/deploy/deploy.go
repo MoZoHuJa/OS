@@ -44,16 +44,17 @@ var (
 type Operation string
 
 const (
-	OpInstall Operation = "install"
-	OpUpdate  Operation = "update"
-	OpRemove  Operation = "remove"
-	OpBackup  Operation = "backup"
-	OpRestore Operation = "restore"
+	OpInstall  Operation = "install"
+	OpUpdate   Operation = "update"
+	OpRemove   Operation = "remove"
+	OpBackup   Operation = "backup"
+	OpRestore  Operation = "restore"
+	OpRollback Operation = "rollback"
 )
 
 func (o Operation) Valid() bool {
 	switch o {
-	case OpInstall, OpUpdate, OpRemove, OpBackup, OpRestore:
+	case OpInstall, OpUpdate, OpRemove, OpBackup, OpRestore, OpRollback:
 		return true
 	}
 	return false
@@ -71,7 +72,8 @@ var (
 type Definition struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
-	Image       string   `json:"image"` // digest-pinned: name@sha256:<64 hex>
+	Image       string   `json:"image"`             // digest-pinned: name@sha256:<64 hex>
+	Version     string   `json:"version,omitempty"` // stamped from the signed package (slice B)
 	Ports       []int    `json:"ports,omitempty"`
 	Volumes     []string `json:"volumes,omitempty"` // named volumes only
 	Permissions []string `json:"permissions,omitempty"`
@@ -165,6 +167,11 @@ type Installed struct {
 	InstalledAt time.Time `json:"installed_at"`
 	LastOp      Operation `json:"last_op"`
 	Backups     int       `json:"backups"`
+	Version     string    `json:"version,omitempty"`
+	// Previous image/version recorded on update so OpRollback has a
+	// typed target; empty means nothing to roll back to.
+	PreviousImage   string `json:"previous_image,omitempty"`
+	PreviousVersion string `json:"previous_version,omitempty"`
 }
 
 // Proposal is one requested operation awaiting an operator decision.
@@ -331,6 +338,10 @@ func (s *Service) checkTransition(serviceID string, op Operation) error {
 		if !ok || inst.Backups == 0 {
 			return fmt.Errorf("%w: %s has no backup to restore", ErrState, serviceID)
 		}
+	case OpRollback:
+		if !ok || inst.PreviousImage == "" {
+			return fmt.Errorf("%w: %s has no previous version to roll back to", ErrState, serviceID)
+		}
 	}
 	return nil
 }
@@ -416,6 +427,12 @@ func (s *Service) Decide(ctx context.Context, actor string, isAdmin bool, propos
 		return nil, err
 	}
 	def := s.Definitions[p.ServiceID]
+	if p.Op == OpRollback {
+		// The executor gets the recorded previous image/version as
+		// the typed target, never a caller-supplied one.
+		def.Image = s.st.Installed[p.ServiceID].PreviousImage
+		def.Version = s.st.Installed[p.ServiceID].PreviousVersion
+	}
 	p.DecidedBy = actor
 	if err := s.Executor.Execute(ctx, def, p.Op); err != nil {
 		p.Status = "failed"
@@ -432,7 +449,17 @@ func (s *Service) Decide(ctx context.Context, actor string, isAdmin bool, propos
 			inst = &Installed{ServiceID: p.ServiceID, InstalledAt: s.now()}
 			s.st.Installed[p.ServiceID] = inst
 		}
+		if p.Op == OpUpdate && inst.Image != "" && inst.Image != def.Image {
+			inst.PreviousImage = inst.Image
+			inst.PreviousVersion = inst.Version
+		}
 		inst.Image = def.Image
+		inst.Version = def.Version
+		inst.LastOp = p.Op
+	case OpRollback:
+		inst := s.st.Installed[p.ServiceID]
+		inst.Image, inst.PreviousImage = inst.PreviousImage, inst.Image
+		inst.Version, inst.PreviousVersion = inst.PreviousVersion, inst.Version
 		inst.LastOp = p.Op
 	case OpRemove:
 		delete(s.st.Installed, p.ServiceID)

@@ -1,0 +1,35 @@
+{
+  "schema": "scarlix.package/v1",
+  "id": "notes",
+  "version": "0.0.0",
+  "category": "notes",
+  "description": "Family notes (template) \u2014 TEMPLATE: pin a real digest, review permissions/licences, sign offline before use. Unsigned templates are refused by the catalogue loader.",
+  "publisher": "scarlix",
+  "definition": {
+    "id": "notes",
+    "name": "Notes",
+    "image": "REPLACE-ME/notes@sha256:REPLACE_WITH_REAL_DIGEST",
+    "ports": [],
+    "volumes": [
+      "notes-data"
+    ],
+    "permissions": [
+      "network.lan"
+    ],
+    "health_path": "/health"
+  },
+  "backup": {
+    "volumes": [
+      "notes-data"
+    ],
+    "note": "named-volume snapshot via deploy backup operation"
+  },
+  "licences": [
+    {
+      "name": "REPLACE-ME upstream licence",
+      "spdx": "MIT"
+    }
+  ],
+  "signer_key_id": "",
+  "signature": ""
+}

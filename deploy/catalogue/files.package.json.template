@@ -1,0 +1,35 @@
+{
+  "schema": "scarlix.package/v1",
+  "id": "files",
+  "version": "0.0.0",
+  "category": "files",
+  "description": "Family file sync (template) \u2014 TEMPLATE: pin a real digest, review permissions/licences, sign offline before use. Unsigned templates are refused by the catalogue loader.",
+  "publisher": "scarlix",
+  "definition": {
+    "id": "files",
+    "name": "Files",
+    "image": "REPLACE-ME/files@sha256:REPLACE_WITH_REAL_DIGEST",
+    "ports": [],
+    "volumes": [
+      "files-data"
+    ],
+    "permissions": [
+      "network.lan"
+    ],
+    "health_path": "/health"
+  },
+  "backup": {
+    "volumes": [
+      "files-data"
+    ],
+    "note": "named-volume snapshot via deploy backup operation"
+  },
+  "licences": [
+    {
+      "name": "REPLACE-ME upstream licence",
+      "spdx": "MIT"
+    }
+  ],
+  "signer_key_id": "",
+  "signature": ""
+}
