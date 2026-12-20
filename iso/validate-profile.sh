@@ -162,11 +162,25 @@ if grep -vE '^\s*#' "$ISO_DIR/syslinux/syslinux.cfg" | grep -qE '(^|[[:space:],]
 fi
 for entry in 'LINUX /%INSTALL_DIR%/boot/x86_64/vmlinuz-linux' \
              'LINUX /%INSTALL_DIR%/boot/x86_64/vmlinuz-linux-lts' \
-             'INITRD /%INSTALL_DIR%/boot/intel-ucode.img,/%INSTALL_DIR%/boot/amd-ucode.img,/%INSTALL_DIR%/boot/x86_64/initramfs-linux.img' \
-             'INITRD /%INSTALL_DIR%/boot/intel-ucode.img,/%INSTALL_DIR%/boot/amd-ucode.img,/%INSTALL_DIR%/boot/x86_64/initramfs-linux-lts.img'; do
+             'INITRD /%INSTALL_DIR%/boot/x86_64/initramfs-linux.img' \
+             'INITRD /%INSTALL_DIR%/boot/x86_64/initramfs-linux-lts.img'; do
     grep -qF "$entry" "$ISO_DIR/syslinux/syslinux.cfg" \
         || err "syslinux.cfg missing absolute boot entry: $entry"
 done
+# Run #510: syslinux looped on missing /scarlix/boot/intel-ucode.img.
+# intel-ucode/amd-ucode packages were already present; current Arch
+# embeds microcode into initramfs via mkinitcpio 'microcode' hook and
+# mkarchiso does not place *-ucode.img on the ISO. Boot entries must
+# reference only initramfs, and the hook + packages must stay.
+for cfg in syslinux/syslinux.cfg grub/grub.cfg; do
+    if grep -vE '^\s*#' "$ISO_DIR/$cfg" | grep -q -- '-ucode.img'; then
+        err "$cfg references *-ucode.img, which mkarchiso does not place on the ISO (run #510); microcode is embedded via mkinitcpio hook"
+    fi
+done
+grep -qx 'intel-ucode' "$ISO_DIR/packages.x86_64" || err "packages.x86_64 missing intel-ucode"
+grep -qx 'amd-ucode' "$ISO_DIR/packages.x86_64" || err "packages.x86_64 missing amd-ucode"
+grep -q 'microcode' "$ISO_DIR/airootfs/etc/mkinitcpio.conf.d/archiso.conf" \
+    || err "mkinitcpio archiso.conf missing microcode hook"
 if grep -vE '^\s*#' "$ISO_DIR/grub/grub.cfg" | grep -qE '(^|[[:space:]])\.\./'; then
     err "grub.cfg uses relative ../ paths; kernel/initrd paths must be absolute /%INSTALL_DIR%/..."
 fi
