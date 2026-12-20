@@ -13,6 +13,7 @@ mkinitcpio
 mkinitcpio-archiso
 arch-install-scripts
 grub
+syslinux
 efibootmgr
 os-prober
 btrfs-progs

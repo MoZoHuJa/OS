@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Headless QEMU boot smoke test for the built ISO (v21.1 slice B).
 #
-# Boots the ISO with the serial-console GRUB entry and requires kernel +
+# Boots the ISO (BIOS/syslinux entry, serial console enabled) and requires kernel +
 # systemd messages on the serial log within the timeout. This proves the
 # image boots to userspace init; it does not prove the installer GUI,
 # installation, or hardware support (v21.1 DoD gates).

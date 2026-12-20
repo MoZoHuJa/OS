@@ -6097,6 +6097,38 @@ check_55_firstrun_v21_1() {
     pass "v21.1 first-run: HW report + A/B/C class, wizard opt-ins off by default"
 }
 
+# check_56 — v21.1 bootmodes fix: archiso has no GRUB-for-BIOS mode
+# (first iso-build run CI #501 rejected bios.grub.*); live medium boots
+# syslinux (BIOS) + GRUB (UEFI), validator rejects invalid bootmodes.
+check_56_bootmodes_v21_1() {
+    echo "--- [56] v21.1 bootmodes bios.syslinux + uefi.grub"
+    if grep -qE "'bios\.grub" "$REPO_DIR/iso/profiledef.sh"; then
+        fail "bios.grub is not an archiso bootmode (v21.1 bootmodes fix)"
+        return
+    fi
+    if ! grep -q "'bios.syslinux'" "$REPO_DIR/iso/profiledef.sh"; then
+        fail "bootmodes missing bios.syslinux (v21.1 bootmodes fix)"
+        return
+    fi
+    if ! grep -q "'uefi.grub'" "$REPO_DIR/iso/profiledef.sh"; then
+        fail "bootmodes missing uefi.grub (v21.1 bootmodes fix)"
+        return
+    fi
+    if [[ ! -f "$REPO_DIR/iso/syslinux/syslinux.cfg" ]]; then
+        fail "iso/syslinux/syslinux.cfg missing (v21.1 bootmodes fix)"
+        return
+    fi
+    if ! grep -qx 'syslinux' "$REPO_DIR/iso/packages.x86_64"; then
+        fail "syslinux missing from ISO packages (v21.1 bootmodes fix)"
+        return
+    fi
+    if ! bash "$REPO_DIR/iso/validate-profile.sh" >/dev/null 2>&1; then
+        fail "iso profile validation failed (v21.1 bootmodes fix)"
+        return
+    fi
+    pass "v21.1 bootmodes: bios.syslinux + uefi.grub, syslinux menu present"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6157,6 +6189,7 @@ SMOKE_CHECKS=(
     check_53_iso_profile_v21_1
     check_54_calamares_v21_1
     check_55_firstrun_v21_1
+    check_56_bootmodes_v21_1
 )
 
 run_check() {

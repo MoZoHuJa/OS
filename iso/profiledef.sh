@@ -12,11 +12,14 @@ iso_application="ScarLiXoS Live/Install Alpha"
 iso_version="${_iso_version}"
 install_dir="scarlix"
 buildmodes=('iso')
-# GRUB for both BIOS and UEFI: broad hardware reach (decision 4C), dual-boot
-# via os-prober later, and Btrfs snapshot entries in one boot menu.
-bootmodes=('bios.grub.mbr' 'bios.grub.eltorito'
-           'uefi-ia32.grub.esp' 'uefi-x64.grub.esp'
-           'uefi-ia32.grub.eltorito' 'uefi-x64.grub.eltorito')
+# Live medium boot loaders, as archiso supports them: syslinux for BIOS,
+# GRUB for UEFI (archiso has no GRUB-for-BIOS boot mode; the first
+# iso-build run, CI #501, rejected bios.grub.*). Broad hardware reach
+# (decision 4C) is preserved. The INSTALLED system still gets GRUB for
+# BIOS and UEFI from Calamares (dual-boot via os-prober, Btrfs snapshot
+# entries in one menu) — that is separate from the live medium.
+bootmodes=('bios.syslinux'
+           'uefi.grub')
 arch="x86_64"
 pacman_conf="pacman.conf"
 airootfs_image_type="squashfs"
