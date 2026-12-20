@@ -2,11 +2,14 @@
 
 Slice A defined the profile skeleton; slice B adds the Calamares
 installer configuration and the first real CI build. The ISO built for
-the first time in CI run #504 (2026-12-20), but the QEMU boot test
-timed out with an empty serial log; the boot-path fix (absolute
-syslinux paths, SERIAL, earlyprintk, artifact always) is unproven
-until the next `iso-build` run. Until that job has run green, no
-tested bootable image exists.
+the first time in CI run #504 (2026-12-20). By run #513 the ISO
+booted kernel + systemd in headless QEMU, but systemd-firstboot
+waited on the serial console for a timezone answer; the live medium
+now presets hostname/locale/keymap/timezone (releng pattern, UTC —
+Calamares sets the real values on the installed system) and the boot
+test passes on userspace markers, failing fast on the firstboot
+prompt. Until that job has run green, no tested bootable image
+exists.
 
 ## Build
 

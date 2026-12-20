@@ -20,6 +20,8 @@ for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
          airootfs/etc/calamares/branding/scarlix/branding.desc \
          airootfs/usr/local/bin/scarlix-installer \
          airootfs/etc/hostname \
+         airootfs/etc/locale.conf \
+         airootfs/etc/vconsole.conf \
          airootfs/etc/mkinitcpio.conf.d/archiso.conf \
          airootfs/etc/systemd/system/scarlix-first-run.service \
          airootfs/root/customize_airootfs.sh \
@@ -210,6 +212,34 @@ if [[ -f "$CI_YML" ]]; then
     grep -q 'scarlixos-boot-log' "$CI_YML" \
         || err "ci.yml missing standalone scarlixos-boot-log artifact"
 fi
+# Run #513: kernel + systemd booted, but systemd-firstboot waited on
+# ttyS0 for a timezone answer until the 300s timeout. Like upstream
+# releng, the live medium must preset hostname + locale + timezone
+# (+ keymap) so firstboot has nothing to ask. Calamares machineid/
+# localecfg/locale/keyboard/networkcfg/hwclock modules overwrite all
+# of these on the installed system.
+grep -qx 'LANG=C.UTF-8' "$ISO_DIR/airootfs/etc/locale.conf" \
+    || err "airootfs/etc/locale.conf must preset LANG=C.UTF-8 (firstboot, run #513)"
+grep -qx 'KEYMAP=us' "$ISO_DIR/airootfs/etc/vconsole.conf" \
+    || err "airootfs/etc/vconsole.conf must preset KEYMAP=us (firstboot, run #513)"
+[[ -s "$ISO_DIR/airootfs/etc/hostname" ]] \
+    || err "airootfs/etc/hostname must preset the live hostname (firstboot, run #513)"
+grep -q 'ln -sf /usr/share/zoneinfo/UTC /etc/localtime' "$customize" \
+    || err "customize_airootfs.sh must preset /etc/localtime -> UTC (firstboot, run #513)"
+[[ ! -e "$ISO_DIR/airootfs/etc/localtime" ]] \
+    || err "checked-in airootfs/etc/localtime present; symlink via customize hook only"
+# Boot test must pass on userspace markers and fail fast on the
+# firstboot prompt; 'Linux version'/'systemd[1]' never reached the
+# serial log in run #513 even though systemd targets were reached.
+grep -q 'SCARLIX_FIRST_RUN_DONE' "$ISO_DIR/boot-test.sh" \
+    || err "boot-test.sh missing first-run pass marker"
+grep -q 'Please enter the new timezone' "$ISO_DIR/boot-test.sh" \
+    || err "boot-test.sh must fail fast on the systemd-firstboot prompt (run #513)"
+grep -q 'SCARLIX_FIRST_RUN_DONE' "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run" \
+    || err "scarlix-first-run does not emit the boot-test marker"
+grep -q 'StandardOutput=journal+console' \
+    "$ISO_DIR/airootfs/etc/systemd/system/scarlix-first-run.service" \
+    || err "first-run unit must send its marker to the console"
 ok "bootmodes bios.syslinux + uefi.grub, grub + syslinux menus, absolute boot paths + serial"
 
 # --- first-run safety (slices A+C) -----------------------------------------

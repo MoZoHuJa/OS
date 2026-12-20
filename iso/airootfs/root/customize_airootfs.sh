@@ -19,3 +19,13 @@ chmod 0755 /usr/local/bin/scarlix-first-run
 chmod 0755 /usr/local/bin/scarlix-installer
 chmod 0755 /usr/local/bin/scarlix-hw-detect
 chmod 0755 /usr/local/bin/scarlix-first-run-wizard
+
+# Live medium timezone preset (run #513): without /etc/localtime,
+# systemd-firstboot opens its interactive wizard on the console and
+# the headless boot test waits on the timezone prompt until timeout.
+# Upstream releng ships the same preset (hostname + locale.conf +
+# localtime symlink). The symlink is created here because the upload
+# path cannot represent git mode 120000. Calamares locale/hwclock
+# modules set the real timezone on the installed system, so UTC here
+# never reaches an installed ScarLiXoS.
+ln -sf /usr/share/zoneinfo/UTC /etc/localtime
