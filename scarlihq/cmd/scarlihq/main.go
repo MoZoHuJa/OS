@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed" // v18.5.1: blank import for //go:embed directive (Go 1.23 requires it)
 	"fmt"
 	"log"
@@ -438,6 +439,42 @@ func main() {
 			log.Printf("Node-tagged admission enabled (the per-node seam attached: POST /api/compute/admission accepts node_id — the fabric's §4.1 guards gate it, the reservation lands in THE one authoritative ledger with the node tag; /api/fabric/agent/executions computes REAL reconciliation decisions)")
 		}
 		log.Printf("Distributed fabric enabled (node ledger: %s; %d nodes known, %d latency declarations, remote freshness %s; enroll nodes via POST /api/fabric/nodes — the one-time invite secret is returned exactly once)", nodesPath, len(nodeReg.List()), len(latency), fabricReg.RemoteSnapshotMaxAge())
+		// v21.4 slice A: CP→agent dial-out, opt-in on top of the fabric
+		// opt-in. SCARLIHQ_FABRIC_DIALOUT_ENDPOINTS declares
+		// "node-a=http://host:8420;node-b=https://host:8420" and
+		// SCARLIHQ_FABRIC_CP_SECRET is the control-plane credential every
+		// call carries (transport is never authorization). Without the
+		// declaration the fabric stays push-only, unchanged. A malformed
+		// declaration or a missing credential is fatal (fail-closed):
+		// silently not polling a node the operator declared would hide
+		// exactly the failure dial-out exists to surface. Read-only in
+		// slice A: health + inventory into the observational registry;
+		// the iroh transport replaces the HTTP factory in slice B.
+		if decl := strings.TrimSpace(os.Getenv("SCARLIHQ_FABRIC_DIALOUT_ENDPOINTS")); decl != "" {
+			cpSecret := strings.TrimSpace(os.Getenv("SCARLIHQ_FABRIC_CP_SECRET"))
+			if cpSecret == "" {
+				log.Fatal("fabric dial-out declared but SCARLIHQ_FABRIC_CP_SECRET is missing (the control-plane credential every dial-out call carries)")
+			}
+			endpoints, err := fabric.ParseEndpoints(decl)
+			if err != nil {
+				log.Fatalf("fabric dial-out declaration refused: %v (fail closed)", err)
+			}
+			for i := range endpoints {
+				endpoints[i].LatencyClass = latency[endpoints[i].NodeID]
+			}
+			poller, err := fabric.NewPoller(fabricReg, endpoints, fabric.HTTPTransportFactory(cpSecret, 15*time.Second), 0)
+			if err != nil {
+				log.Fatalf("fabric dial-out wiring failed: %v (fail closed)", err)
+			}
+			go poller.Run(context.Background(), func(results []fabric.PollResult) {
+				for _, r := range results {
+					if r.Err != nil {
+						log.Printf("fabric dial-out: node %s unreachable (%v) — capacity UNKNOWN, last snapshot retained", r.NodeID, r.Err)
+					}
+				}
+			})
+			log.Printf("Fabric dial-out enabled (%d endpoints, poll every %s; read-only health+inventory, unreachable = UNKNOWN capacity)", len(endpoints), poller.Interval())
+		}
 	} else {
 		log.Printf("Distributed fabric disabled; set SCARLIHQ_FABRIC_ENABLED=true + SCARLIHQ_FABRIC_NODES_LEDGER=<path> to enable the Compute Fabric Phase 5 surface (node enrollment + authenticated pushes + the network-aware multi-node planner)")
 	}
