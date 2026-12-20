@@ -1,0 +1,16 @@
+{
+  "_comment": "ScarLiXoS per-user Noctalia settings (3C: free per user). Bar shows ScarliHQ state via scarlix-bar typed actions only.",
+  "bar": {
+    "position": "top",
+    "widgets": [
+      "scarlix-status",
+      "workspaces",
+      "clock",
+      "tray"
+    ]
+  },
+  "theme": {
+    "name": "obsidian-lattice",
+    "source": "scarlix-theme-import"
+  }
+}

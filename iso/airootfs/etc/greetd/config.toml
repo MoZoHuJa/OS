@@ -1,0 +1,9 @@
+# ScarLiXoS login (v21.5 slice C, decision 5A): password login for
+# every family user, NO auto-login. There is deliberately no
+# [initial_session] section — greetd must always ask for a password.
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --asterisks --sessions /usr/share/wayland-sessions --greeting 'ScarLiXoS'"
+user = "greeter"

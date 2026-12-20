@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Import a ScarLiX Studio SUDP theme-token file for the current user.
+
+v21.5 slice C (3B+3C): Obsidian Lattice is the default; a user may
+import Studio themes and keep free Noctalia settings. Tokens are
+validated against the SUDP theme schema shape (closed key sets, hex
+colours, bounded numbers) before anything is written. The output is
+a per-user Noctalia theme JSON written atomically; no shell, no
+network, no writes outside ~/.config/noctalia/.
+"""
+import json, os, re, sys, tempfile
+from pathlib import Path
+
+MAX_BYTES = 65536
+HEX = re.compile(r"^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
+COLORS = {"background","surface","surfaceElevated","primary","secondary",
+          "accent","text","textMuted","border","success","warning","danger"}
+SECTIONS = {
+    "effects": {"blurIntent": (0, 64), "panelOpacity": (0, 1)},
+    "shape": {"borderWidth": (0, 8), "radiusLarge": (0, 64),
+              "radiusMedium": (0, 64), "radiusSmall": (0, 64)},
+    "spacing": {"xs": (0, 64), "sm": (0, 64), "md": (0, 64),
+                "lg": (0, 64), "xl": (0, 64)},
+}
+
+def fail(msg):
+    print(f"scarlix-theme-import: {msg}", file=sys.stderr); return 1
+
+def validate(doc):
+    if not isinstance(doc, dict):
+        return "document must be an object"
+    if set(doc) - {"schemaVersion","colors","effects","shape","spacing","typography"}:
+        return f"unknown top-level keys: {sorted(set(doc)-{'schemaVersion','colors','effects','shape','spacing','typography'})}"
+    if not re.fullmatch(r"1\.[0-9]+\.[0-9]+", str(doc.get("schemaVersion",""))):
+        return "schemaVersion must be 1.x.y (SUDP theme tokens)"
+    colors = doc.get("colors")
+    if not isinstance(colors, dict) or set(colors) != COLORS:
+        return "colors must contain exactly the 12 SUDP colour tokens"
+    for k, v in colors.items():
+        if not isinstance(v, str) or not HEX.match(v):
+            return f"colors.{k} is not a hex colour"
+    for section, keys in SECTIONS.items():
+        val = doc.get(section, {})
+        if not isinstance(val, dict) or set(val) - set(keys):
+            return f"{section} has unknown keys"
+        for k, v in val.items():
+            lo, hi = keys[k]
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+                return f"{section}.{k} out of range {lo}..{hi}"
+    typo = doc.get("typography", {})
+    if not isinstance(typo, dict) or set(typo) - {"family","sizeBase","lineHeight","weightRegular","weightMedium","weightBold"}:
+        return "typography has unknown keys"
+    if "family" in typo and (not isinstance(typo["family"], str) or not typo["family"] or len(typo["family"]) > 64):
+        return "typography.family invalid"
+    return None
+
+def main(argv):
+    if len(argv) != 2:
+        return fail("usage: scarlix-theme-import <tokens.json>")
+    src = Path(argv[1])
+    if src.is_symlink() or not src.is_file():
+        return fail("theme file must be a regular file, not a symlink")
+    if src.stat().st_size > MAX_BYTES:
+        return fail("theme file too large")
+    try:
+        doc = json.loads(src.read_text())
+    except Exception as e:
+        return fail(f"invalid JSON: {e}")
+    err = validate(doc)
+    if err:
+        return fail(err)
+    out_dir = Path.home() / ".config" / "noctalia"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    theme = {"name": "scarlix-imported", "source": "sudp",
+             "colors": doc["colors"]}
+    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".theme-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(theme, f, indent=2); f.write("\n")
+        os.replace(tmp, out_dir / "theme.json")
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+    print("theme imported: ~/.config/noctalia/theme.json")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

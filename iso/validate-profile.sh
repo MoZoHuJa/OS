@@ -32,7 +32,13 @@ for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
          sign-release.sh verify-iso.sh generate-sbom.sh \
          update-manifest.sh check-update.sh \
          release-signing-key.asc RELEASE.md \
-         tests/test-firstrun.sh tests/test-slice-d.sh; do
+         airootfs/etc/greetd/config.toml \
+         airootfs/etc/skel/.config/hypr/hyprland.conf \
+         airootfs/etc/skel/.config/noctalia/settings.json \
+         airootfs/etc/scarlix/desktop/obsidian-lattice.tokens.json \
+         airootfs/usr/local/bin/scarlix-theme-import \
+         airootfs/usr/local/bin/scarlix-bar \
+         tests/test-firstrun.sh tests/test-slice-d.sh tests/test-desktop.sh; do
     [[ -f "$ISO_DIR/$f" ]] || err "missing iso/$f"
 done
 # The enable symlink and exec bits are created at build time by the
@@ -58,6 +64,10 @@ if [[ -f "$customize" ]]; then
         || err "customize_airootfs.sh does not set exec bit on scarlix-first-run-wizard"
     grep -q 'chmod 0755 /usr/local/bin/scarlix-rollback' "$customize" \
         || err "customize_airootfs.sh does not set exec bit on scarlix-rollback"
+    grep -q 'chmod 0755 /usr/local/bin/scarlix-theme-import' "$customize" \
+        || err "customize_airootfs.sh does not set exec bit on scarlix-theme-import"
+    grep -q 'chmod 0755 /usr/local/bin/scarlix-bar' "$customize" \
+        || err "customize_airootfs.sh does not set exec bit on scarlix-bar"
 fi
 # A checked-in enable entry would be a plain file with the target path
 # as text if uploaded without symlink mode — that must never ship.
@@ -410,6 +420,49 @@ fi
 bash "$ISO_DIR/tests/test-slice-d.sh" >/dev/null \
     || err "slice-d fixture tests failed"
 ok "release plumbing: signing/SBOM/update/rollback (slice D)"
+
+# --- desktop (v21.5 slice C) -----------------------------------------------
+# Family desktop from the start (1B), Hyprland only (2A), Obsidian
+# Lattice + SUDP themes + free per-user Noctalia settings (3B+3C),
+# bar with typed actions (4B), password login without auto-login
+# (5A), minimal app set (6A), gaming deferred to slice D (7C).
+# Hyprland and Noctalia are both in Arch extra (verified 2026-12-20),
+# so no own PKGBUILD is needed; the session itself is UNVERIFIED
+# until it runs on hardware — this validator checks configuration
+# and policy only.
+for required in hyprland noctalia greetd greetd-tuigreet firefox thunar foot; do
+    grep -qx "$required" <<<"$pkgs" || err "desktop package missing: $required"
+done
+if grep -qxE 'gamescope|steam|sunshine|niri' <<<"$pkgs"; then
+    err "gaming/second compositor in slice C profile (7C/2A: slice D, Hyprland only)"
+fi
+if grep -q '^\[initial_session\]' "$ISO_DIR/airootfs/etc/greetd/config.toml"; then
+    err "greetd initial_session present: auto-login is forbidden (5A)"
+fi
+grep -q 'tuigreet' "$ISO_DIR/airootfs/etc/greetd/config.toml" \
+    || err "greetd must use tuigreet"
+grep -q 'doAutologin: false' "$ISO_DIR/airootfs/etc/calamares/modules/users.conf" \
+    || err "installer auto-login must stay off (5A)"
+if grep -qE '^    - docker$' "$ISO_DIR/airootfs/etc/calamares/modules/users.conf"; then
+    err "docker group must not be a family default (1B)"
+fi
+grep -q 'name: greetd' "$ISO_DIR/airootfs/etc/calamares/modules/services-systemd.conf" \
+    || err "greetd must be enabled on the installed system"
+grep -q 'exec-once = noctalia' "$ISO_DIR/airootfs/etc/skel/.config/hypr/hyprland.conf" \
+    || err "skel Hyprland config must start Noctalia"
+python3 -m json.tool "$ISO_DIR/airootfs/etc/skel/.config/noctalia/settings.json" >/dev/null \
+    || err "skel Noctalia settings are not valid JSON"
+python3 -m json.tool "$ISO_DIR/airootfs/etc/scarlix/desktop/obsidian-lattice.tokens.json" >/dev/null \
+    || err "Obsidian Lattice tokens are not valid JSON"
+python3 -m py_compile "$ISO_DIR/airootfs/usr/local/bin/scarlix-theme-import" \
+    "$ISO_DIR/airootfs/usr/local/bin/scarlix-bar" \
+    || err "desktop helper scripts do not compile"
+if grep -qE 'os\.system|shell=True|subprocess' "$ISO_DIR/airootfs/usr/local/bin/scarlix-bar"; then
+    err "scarlix-bar must use typed API actions only, no shell (4B)"
+fi
+bash "$ISO_DIR/tests/test-desktop.sh" >/dev/null \
+    || err "desktop fixture tests failed"
+ok "desktop: Hyprland+Noctalia, greetd password login, family profiles (slice C)"
 
 if [[ $fail -ne 0 ]]; then
     echo "ISO profile validation FAILED" >&2

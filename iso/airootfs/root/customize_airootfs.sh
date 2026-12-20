@@ -20,6 +20,8 @@ chmod 0755 /usr/local/bin/scarlix-installer
 chmod 0755 /usr/local/bin/scarlix-hw-detect
 chmod 0755 /usr/local/bin/scarlix-first-run-wizard
 chmod 0755 /usr/local/bin/scarlix-rollback
+chmod 0755 /usr/local/bin/scarlix-theme-import
+chmod 0755 /usr/local/bin/scarlix-bar
 
 # Live medium timezone preset (run #513): without /etc/localtime,
 # systemd-firstboot opens its interactive wizard on the console and

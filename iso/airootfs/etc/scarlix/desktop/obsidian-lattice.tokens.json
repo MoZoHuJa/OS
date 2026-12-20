@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0.0",
+  "colors": {
+    "accent": "#F0B66A",
+    "background": "#0D0F16",
+    "border": "#343C50",
+    "danger": "#E47783",
+    "primary": "#9B87FF",
+    "secondary": "#59D6D1",
+    "success": "#63C995",
+    "surface": "#161A26",
+    "surfaceElevated": "#202635",
+    "text": "#F1F1F8",
+    "textMuted": "#A7AEC0",
+    "warning": "#E8B75A"
+  },
+  "effects": {
+    "blurIntent": 18,
+    "panelOpacity": 0.94
+  },
+  "shape": {
+    "borderWidth": 1,
+    "radiusLarge": 16,
+    "radiusMedium": 10,
+    "radiusSmall": 6
+  },
+  "spacing": {
+    "lg": 16,
+    "md": 12,
+    "sm": 8,
+    "xl": 24,
+    "xs": 4
+  },
+  "typography": {
+    "family": "Inter",
+    "sizeBase": 14,
+    "weightBold": 700,
+    "weightMedium": 500,
+    "weightRegular": 400
+  }
+}
