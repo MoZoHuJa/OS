@@ -26,5 +26,7 @@ file_permissions=(
   ["/etc/shadow"]="0:0:400"
   ["/usr/local/bin/scarlix-first-run"]="0:0:755"
   ["/usr/local/bin/scarlix-installer"]="0:0:755"
+  ["/usr/local/bin/scarlix-hw-detect"]="0:0:755"
+  ["/usr/local/bin/scarlix-first-run-wizard"]="0:0:755"
   ["/root/customize_airootfs.sh"]="0:0:755"
 )

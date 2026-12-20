@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# ScarLiXoS hardware detection + support-class classification (v21.1 slice C).
+#
+# Read-only: prints a structured key=value report to stdout and changes
+# nothing. Sources are /proc, /sys and lspci only. The fixture hooks
+# (SCARLIX_HW_PROC, SCARLIX_HW_SYS, SCARLIX_HW_LSPCI_FILE,
+# SCARLIX_HW_ACCEPTANCE) exist so tests can feed synthetic hardware;
+# production runs use the real paths.
+#
+# Support classes (roadmap section 1.5): A is never claimed from
+# detection alone — class A means "in the v21.7 acceptance matrix", so
+# it is granted only when the detected GPU model matches an entry in
+# the acceptance allowlist file (empty/absent by default). Everything
+# else that is usable is B (compatible, degraded where needed) and the
+# rest is C (experimental: installer must explain, never destroy).
+set -euo pipefail
+
+PROC="${SCARLIX_HW_PROC:-/proc}"
+SYS="${SCARLIX_HW_SYS:-/sys}"
+ACCEPTANCE="${SCARLIX_HW_ACCEPTANCE:-/etc/scarlix/hw-acceptance.conf}"
+
+arch="$(uname -m 2>/dev/null || echo unknown)"
+cpu_model="$(grep -m1 'model name' "$PROC/cpuinfo" 2>/dev/null | cut -d: -f2- | sed 's/^ *//' || true)"
+cpu_threads="$(grep -c '^processor' "$PROC/cpuinfo" 2>/dev/null || echo 0)"
+ram_kib="$(awk '/^MemTotal:/ {print $2; exit}' "$PROC/meminfo" 2>/dev/null || echo 0)"
+ram_gib=$(( ram_kib / 1024 / 1024 ))
+
+if [[ -d "$SYS/firmware/efi" ]]; then firmware="uefi"; else firmware="bios"; fi
+secure_boot="unknown"
+sb_file="$SYS/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+if [[ "$firmware" == "uefi" && -r "$sb_file" ]]; then
+    # efivars: 4 attribute bytes, then 1 value byte (0/1).
+    sb_val="$(od -An -tu1 -j4 -N1 "$sb_file" 2>/dev/null | tr -d ' ' || true)"
+    [[ "$sb_val" == "1" ]] && secure_boot="enabled"
+    [[ "$sb_val" == "0" ]] && secure_boot="disabled"
+fi
+
+if [[ -n "${SCARLIX_HW_LSPCI_FILE:-}" ]]; then
+    lspci_out="$(cat "$SCARLIX_HW_LSPCI_FILE" 2>/dev/null || true)"
+else
+    lspci_out="$(lspci -nn 2>/dev/null || true)"
+fi
+gpu_lines="$(grep -iE 'VGA compatible controller|3D controller|Display controller' <<<"$lspci_out" || true)"
+gpu_count=0
+[[ -n "$gpu_lines" ]] && gpu_count="$(grep -c . <<<"$gpu_lines")"
+gpu_vendor="none"
+gpu_model="none"
+if grep -qi 'NVIDIA' <<<"$gpu_lines"; then
+    gpu_vendor="nvidia"
+elif grep -qiE 'Advanced Micro Devices|AMD/ATI|\[AMD' <<<"$gpu_lines"; then
+    gpu_vendor="amd"
+elif grep -qi 'Intel' <<<"$gpu_lines"; then
+    gpu_vendor="intel"
+elif [[ "$gpu_count" -gt 0 ]]; then
+    gpu_vendor="unknown"
+fi
+if [[ "$gpu_count" -gt 0 ]]; then
+    gpu_model="$(head -n1 <<<"$gpu_lines" | sed -E 's/^[^ ]+ [^:]+: //; s/ \[[0-9a-f]{4}:[0-9a-f]{4}\]//g')"
+fi
+# VRAM is only reliably readable for NVIDIA via nvidia-smi; anything
+# else stays "unknown" rather than guessed.
+vram_mib="unknown"
+if [[ "$gpu_vendor" == "nvidia" ]] && command -v nvidia-smi >/dev/null 2>&1; then
+    vram_mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ' || echo unknown)"
+    [[ "$vram_mib" =~ ^[0-9]+$ ]] || vram_mib="unknown"
+fi
+
+disks=""
+for d in "$SYS"/block/*; do
+    [[ -e "$d" ]] || continue
+    name="$(basename "$d")"
+    case "$name" in loop*|ram*|zram*) continue;; esac
+    sectors="$(cat "$d/size" 2>/dev/null || echo 0)"
+    gib=$(( sectors * 512 / 1024 / 1024 / 1024 ))
+    disks="${disks}${disks:+,}${name}:${gib}GiB"
+done
+[[ -n "$disks" ]] || disks="none"
+
+net_ifaces=""
+for n in "$SYS"/class/net/*; do
+    [[ -e "$n" ]] || continue
+    name="$(basename "$n")"
+    [[ "$name" == "lo" ]] && continue
+    net_ifaces="${net_ifaces}${net_ifaces:+,}${name}"
+done
+[[ -n "$net_ifaces" ]] || net_ifaces="none"
+
+# --- classification ---------------------------------------------------------
+# Profile = driver/inference family; class = support promise (1.5).
+case "$gpu_vendor" in
+    nvidia) profile="nvidia"; drivers="nvidia-open-dkms,nvidia-utils"; tier="t1+t2" ;;
+    amd)    profile="amd";    drivers="mesa,vulkan-radeon";        tier="t2" ;;
+    intel)  profile="intel";  drivers="mesa,vulkan-intel";         tier="t2-cpu" ;;
+    none)   profile="cpu-only"; drivers="mesa";                     tier="t2-cpu" ;;
+    *)      profile="unknown-gpu"; drivers="mesa";                  tier="t2-cpu" ;;
+esac
+# Small VRAM degrades T1 to a smaller quantised model, never a failure.
+if [[ "$vram_mib" != "unknown" && "$vram_mib" -lt 8192 && "$profile" == "nvidia" ]]; then
+    tier="t2"
+fi
+
+class="B"
+reasons=""
+if [[ "$arch" != "x86_64" ]]; then
+    class="C"; reasons="${reasons}arch-not-x86_64;"
+fi
+if [[ "$ram_gib" -lt 8 ]]; then
+    class="C"; reasons="${reasons}ram-below-8GiB;"
+fi
+if [[ "$gpu_vendor" == "unknown" ]]; then
+    class="C"; reasons="${reasons}unknown-gpu-vendor;"
+fi
+if [[ "$disks" == "none" ]]; then
+    class="C"; reasons="${reasons}no-disk-detected;"
+fi
+# Class A only via acceptance evidence, never from detection alone.
+if [[ "$class" == "B" && -r "$ACCEPTANCE" ]] && grep -qxF "$gpu_model" "$ACCEPTANCE" 2>/dev/null; then
+    class="A"; reasons="${reasons}acceptance-allowlist-match;"
+fi
+[[ -n "$reasons" ]] || reasons="none"
+
+cat <<EOF
+schema=scarlix.hw-report/v1
+arch=$arch
+cpu_model=${cpu_model:-unknown}
+cpu_threads=$cpu_threads
+ram_gib=$ram_gib
+firmware=$firmware
+secure_boot=$secure_boot
+gpu_count=$gpu_count
+gpu_vendor=$gpu_vendor
+gpu_model=$gpu_model
+gpu_vram_mib=$vram_mib
+disks=$disks
+net_ifaces=$net_ifaces
+profile=$profile
+recommended_drivers=$drivers
+inference_tier=$tier
+support_class=$class
+class_reasons=$reasons
+EOF

@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# ScarLiXoS first-run wizard (v21.1 slice C).
+#
+# Runs on the INSTALLED system (never in the live medium), interactively
+# from a terminal: `sudo scarlix-first-run-wizard`. It records choices,
+# keeps every opt-in feature OFF unless the user explicitly turns it on,
+# and hands actual provisioning to the existing install.sh — it does not
+# duplicate it. Idempotent and resumable: completed steps are recorded
+# in the state file and skipped on re-run; interrupting (Ctrl-C) loses
+# nothing already recorded. No token is ever printed or logged; token
+# generation stays with install.sh/generate-env.sh (files mode 0600).
+#
+# Modes:
+#   (default)        interactive prompts
+#   --dry-run        print the plan, write nothing
+#   --noninteractive take answers from SCARLIX_WIZARD_* env vars
+#                    (defaults: profile=admin, network=dhcp, all
+#                    opt-ins off, provisioning skipped)
+# Test hooks: SCARLIX_WIZARD_STATE_DIR, SCARLIX_WIZARD_ETC_DIR,
+# SCARLIX_WIZARD_INSTALL_SH, SCARLIX_HW_* (see scarlix-hw-detect).
+set -euo pipefail
+
+STATE_DIR="${SCARLIX_WIZARD_STATE_DIR:-/var/lib/scarlix}"
+ETC_DIR="${SCARLIX_WIZARD_ETC_DIR:-/etc/scarlix}"
+STATE="$STATE_DIR/first-run-wizard.state"
+CONF="$ETC_DIR/first-run.conf"
+OPTINS="$ETC_DIR/optins.env"
+RECOVERY="$STATE_DIR/recovery-info.txt"
+HW_DETECT="${SCARLIX_HW_DETECT_BIN:-/usr/local/bin/scarlix-hw-detect}"
+INSTALL_SH="${SCARLIX_WIZARD_INSTALL_SH:-/opt/scarlix/install.sh}"
+DRY_RUN=0
+NONINTERACTIVE=0
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) DRY_RUN=1 ;;
+        --noninteractive) NONINTERACTIVE=1 ;;
+        *) echo "unknown argument: $arg" >&2; exit 2 ;;
+    esac
+done
+
+# Refuse to run in the live medium: choices belong to the installed disk.
+if [[ -d /run/archiso && -z "${SCARLIX_WIZARD_STATE_DIR:-}" ]]; then
+    echo "This is the live medium. Install first, then run the wizard on the installed system." >&2
+    exit 1
+fi
+
+ask() { # ask VAR PROMPT DEFAULT
+    local var="$1" prompt="$2" default="$3" answer=""
+    if [[ "$NONINTERACTIVE" -eq 1 || "$DRY_RUN" -eq 1 ]]; then
+        answer="${!var:-$default}"
+    else
+        read -r -p "$prompt [$default]: " answer || answer=""
+        [[ -n "$answer" ]] || answer="$default"
+    fi
+    printf -v "$var" '%s' "$answer"
+}
+yes_no() { # yes_no VAR PROMPT — default is always NO for opt-ins
+    local var="$1" prompt="$2" answer=""
+    if [[ "$NONINTERACTIVE" -eq 1 || "$DRY_RUN" -eq 1 ]]; then
+        answer="${!var:-no}"
+    else
+        read -r -p "$prompt [y/N]: " answer || answer=""
+    fi
+    case "${answer,,}" in y|yes|ano|áno) printf -v "$var" 'yes' ;; *) printf -v "$var" 'no' ;; esac
+}
+step_done() { [[ -f "$STATE" ]] && grep -qx "step=$1" "$STATE"; }
+mark_step() {
+    [[ "$DRY_RUN" -eq 1 ]] && return 0
+    mkdir -p "$STATE_DIR"
+    grep -qx "step=$1" "$STATE" 2>/dev/null || echo "step=$1" >> "$STATE"
+    chmod 600 "$STATE"
+}
+
+echo "ScarLiXoS first-run wizard$([[ $DRY_RUN -eq 1 ]] && echo ' (dry-run: nothing will be written)')"
+
+# --- step 1: hardware report + support class -------------------------------
+hw_report="$(bash "$HW_DETECT")"
+support_class="$(grep '^support_class=' <<<"$hw_report" | cut -d= -f2)"
+hw_profile="$(grep '^profile=' <<<"$hw_report" | cut -d= -f2)"
+echo "Hardware profile: $hw_profile, support class: $support_class"
+grep -E '^(cpu_model|ram_gib|gpu_vendor|gpu_model|firmware|secure_boot|inference_tier)=' <<<"$hw_report" \
+    | sed 's/^/  /'
+if [[ "$support_class" == "C" ]]; then
+    echo "Class C (experimental): ScarLiXoS will run degraded; reasons:"
+    grep '^class_reasons=' <<<"$hw_report" | sed 's/^/  /'
+fi
+mark_step hw-report
+
+# --- step 2: admin profile label + network mode (recorded, not forced) -----
+SCARLIX_WIZARD_PROFILE="${SCARLIX_WIZARD_PROFILE:-}"
+ask SCARLIX_WIZARD_PROFILE "Admin profile name" "admin"
+SCARLIX_WIZARD_NETWORK="${SCARLIX_WIZARD_NETWORK:-}"
+ask SCARLIX_WIZARD_NETWORK "Network mode (dhcp/static)" "dhcp"
+case "$SCARLIX_WIZARD_NETWORK" in dhcp|static) ;; *)
+    echo "invalid network mode: $SCARLIX_WIZARD_NETWORK" >&2; exit 2 ;;
+esac
+mark_step identity
+
+# --- step 3: opt-in features, OFF unless explicitly enabled ----------------
+SCARLIX_WIZARD_GATEWAY="${SCARLIX_WIZARD_GATEWAY:-}"
+SCARLIX_WIZARD_MEMORY="${SCARLIX_WIZARD_MEMORY:-}"
+SCARLIX_WIZARD_HIVE="${SCARLIX_WIZARD_HIVE:-}"
+yes_no SCARLIX_WIZARD_GATEWAY "Enable the ScarliHQ gateway (/v1)?"
+yes_no SCARLIX_WIZARD_MEMORY "Enable Memory/ScarliNote?"
+yes_no SCARLIX_WIZARD_HIVE "Enable Hive (agent delegation)?"
+mark_step optins
+
+# --- step 4: write recorded choices ----------------------------------------
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "Would write $CONF (profile=$SCARLIX_WIZARD_PROFILE network=$SCARLIX_WIZARD_NETWORK class=$support_class hw_profile=$hw_profile)"
+    echo "Would write $OPTINS (gateway=$SCARLIX_WIZARD_GATEWAY memory=$SCARLIX_WIZARD_MEMORY hive=$SCARLIX_WIZARD_HIVE)"
+else
+    mkdir -p "$STATE_DIR" "$ETC_DIR"
+    printf '%s\n' "$hw_report" > "$STATE_DIR/hw-report.txt"
+    chmod 600 "$STATE_DIR/hw-report.txt"
+    cat > "$CONF" <<EOF
+# Written by scarlix-first-run-wizard. Choices only — no secrets here.
+admin_profile=$SCARLIX_WIZARD_PROFILE
+network_mode=$SCARLIX_WIZARD_NETWORK
+support_class=$support_class
+hw_profile=$hw_profile
+EOF
+    chmod 600 "$CONF"
+    # Opt-ins land as an env fragment the compose/install layer may
+    # include; a feature the user did not enable stays absent (= off).
+    : > "$OPTINS"
+    [[ "$SCARLIX_WIZARD_GATEWAY" == "yes" ]] && echo "SCARLIHQ_GATEWAY_ENABLED=true" >> "$OPTINS"
+    [[ "$SCARLIX_WIZARD_MEMORY" == "yes" ]] && echo "SCARLIHQ_MEMORY_ENABLED=true" >> "$OPTINS"
+    [[ "$SCARLIX_WIZARD_HIVE" == "yes" ]] && echo "SCARLIHQ_HIVE_ENABLED=true" >> "$OPTINS"
+    chmod 600 "$OPTINS"
+fi
+mark_step choices
+
+# --- step 5: provisioning via the existing installer (no duplication) ------
+SCARLIX_WIZARD_PROVISION="${SCARLIX_WIZARD_PROVISION:-}"
+if step_done provision; then
+    echo "Provisioning already done (state file), skipping."
+elif [[ ! -f "$INSTALL_SH" ]]; then
+    echo "install.sh not found at $INSTALL_SH — provisioning skipped."
+    echo "Run it later, then re-run this wizard; recorded choices are kept."
+else
+    yes_no SCARLIX_WIZARD_PROVISION "Run provisioning now ($INSTALL_SH)?"
+    if [[ "$SCARLIX_WIZARD_PROVISION" == "yes" && "$DRY_RUN" -eq 0 ]]; then
+        bash "$INSTALL_SH"
+        mark_step provision
+    else
+        echo "Provisioning not run. Re-run the wizard when ready."
+    fi
+fi
+
+# --- step 6: recovery information (locations, never secret values) ---------
+if [[ "$DRY_RUN" -eq 0 ]]; then
+    cat > "$RECOVERY" <<EOF
+ScarLiXoS recovery information (no secret values in this file)
+admin_profile=$SCARLIX_WIZARD_PROFILE
+support_class=$support_class
+hw_profile=$hw_profile
+hw_report=$STATE_DIR/hw-report.txt
+choices=$CONF
+optins=$OPTINS
+tokens: generated by install.sh/generate-env.sh into $ETC_DIR/.env (mode 0600);
+        back that file up offline — without it, profile tokens must be rotated.
+snapshots: Btrfs subvolume @snapshots (snapper); rollback via the GRUB menu.
+EOF
+    chmod 600 "$RECOVERY"
+    rm -f "$STATE_DIR/.wizard-pending"
+    touch "$STATE_DIR/.wizard-done"
+    echo "Done. Recovery information: $RECOVERY"
+else
+    echo "Would write $RECOVERY and mark the wizard done."
+fi

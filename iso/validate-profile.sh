@@ -22,7 +22,10 @@ for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
          airootfs/etc/mkinitcpio.conf.d/archiso.conf \
          airootfs/etc/systemd/system/scarlix-first-run.service \
          airootfs/root/customize_airootfs.sh \
-         airootfs/usr/local/bin/scarlix-first-run; do
+         airootfs/usr/local/bin/scarlix-first-run \
+         airootfs/usr/local/bin/scarlix-hw-detect \
+         airootfs/usr/local/bin/scarlix-first-run-wizard \
+         tests/test-firstrun.sh; do
     [[ -f "$ISO_DIR/$f" ]] || err "missing iso/$f"
 done
 # The enable symlink and exec bits are created at build time by the
@@ -42,6 +45,10 @@ if [[ -f "$customize" ]]; then
         || err "customize_airootfs.sh does not set exec bit on scarlix-first-run"
     grep -q 'chmod 0755 /usr/local/bin/scarlix-installer' "$customize" \
         || err "customize_airootfs.sh does not set exec bit on scarlix-installer"
+    grep -q 'chmod 0755 /usr/local/bin/scarlix-hw-detect' "$customize" \
+        || err "customize_airootfs.sh does not set exec bit on scarlix-hw-detect"
+    grep -q 'chmod 0755 /usr/local/bin/scarlix-first-run-wizard' "$customize" \
+        || err "customize_airootfs.sh does not set exec bit on scarlix-first-run-wizard"
 fi
 # A checked-in enable entry would be a plain file with the target path
 # as text if uploaded without symlink mode — that must never ship.
@@ -50,6 +57,9 @@ fi
 bash -n "$ISO_DIR/profiledef.sh" || err "profiledef.sh is not valid bash"
 bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run" || err "scarlix-first-run is not valid bash"
 bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-installer" || err "scarlix-installer is not valid bash"
+bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-hw-detect" || err "scarlix-hw-detect is not valid bash"
+bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run-wizard" || err "scarlix-first-run-wizard is not valid bash"
+bash -n "$ISO_DIR/tests/test-firstrun.sh" || err "test-firstrun.sh is not valid bash"
 bash -n "$ISO_DIR/build-iso.sh" || err "build-iso.sh is not valid bash"
 bash -n "$ISO_DIR/boot-test.sh" || err "boot-test.sh is not valid bash"
 bash -n "$ISO_DIR/calamares/PKGBUILD" || err "calamares PKGBUILD is not valid bash"
@@ -107,9 +117,11 @@ grep -q 'vmlinuz-linux' "$ISO_DIR/grub/grub.cfg" \
     || err "grub.cfg has no linux entry"
 ok "grub menu"
 
-# --- first-run skeleton safety ---------------------------------------------
-# Slice A first-run must stay read-only apart from its own report: no
+# --- first-run safety (slices A+C) -----------------------------------------
+# First-run stays read-only apart from its own report/markers: no
 # account/token creation, no downloads, no service or network changes.
+# HW detection is pure read; the wizard records choices and delegates
+# provisioning to install.sh, opt-ins off unless explicitly enabled.
 if grep -qE 'useradd|usermod|curl|wget|systemctl (enable|start)|pacman' \
         "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run"; then
     err "first-run skeleton performs actions reserved for slice C"
@@ -117,7 +129,29 @@ fi
 grep -q 'ConditionPathExists=!/var/lib/scarlix/.first-run-done' \
     "$ISO_DIR/airootfs/etc/systemd/system/scarlix-first-run.service" \
     || err "first-run unit missing run-once condition"
-ok "first-run skeleton is report-only"
+grep -q 'scarlix-hw-detect' "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run" \
+    || err "first-run does not use scarlix-hw-detect"
+grep -q 'wizard-pending' "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run" \
+    || err "first-run does not leave the wizard-pending marker"
+if grep -qE 'useradd|usermod|curl|wget|pacman|systemctl (enable|start)' \
+        "$ISO_DIR/airootfs/usr/local/bin/scarlix-hw-detect"; then
+    err "hw-detect performs system changes; detection must stay read-only"
+fi
+grep -q 'support_class' "$ISO_DIR/airootfs/usr/local/bin/scarlix-hw-detect" \
+    || err "hw-detect does not classify the support class"
+grep -q 'hw-acceptance' "$ISO_DIR/airootfs/usr/local/bin/scarlix-hw-detect" \
+    || err "hw-detect class A must require the acceptance allowlist"
+if grep -qE 'echo.*TOKEN|printf.*TOKEN' \
+        "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run-wizard"; then
+    err "wizard prints a token; tokens must never reach stdout/logs"
+fi
+grep -q 'SCARLIHQ_GATEWAY_ENABLED' "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run-wizard" \
+    || err "wizard does not record the gateway opt-in"
+grep -q -- '--dry-run' "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run-wizard" \
+    || err "wizard has no dry-run mode"
+bash "$ISO_DIR/tests/test-firstrun.sh" >/dev/null \
+    || err "firstrun fixture tests failed"
+ok "first-run report-only, hw-detect read-only, wizard opt-ins off by default"
 
 # --- calamares installer config (slice B) ----------------------------------
 # YAML validity (when PyYAML is available), module sequence sanity,
