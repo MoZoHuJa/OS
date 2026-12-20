@@ -878,11 +878,30 @@ jobs:
           docker run --rm --privileged \
             -v "$GITHUB_WORKSPACE":/work -w /work \
             archlinux:latest bash iso/build-iso.sh
+      - name: Install QEMU
+        # Separate step: run #507 failed the combined step in 14s and
+        # step timing alone could not separate an apt failure from a
+        # fast guest reboot.
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86
       - name: Boot test (QEMU headless, serial console)
         timeout-minutes: 10
-        run: |
-          sudo apt-get update && sudo apt-get install -y qemu-system-x86
-          BOOT_LOG=iso/out/boot-serial.log bash iso/boot-test.sh iso/out/*.iso
+        # BOOT_LOG must not live in iso/out: the privileged Arch
+        # container creates it as root, so the runner cannot write the
+        # serial log there (run #507 died in 14s on Permission denied
+        # before QEMU even started). runner.temp is runner-owned;
+        # reading the ISO/SHA256SUMS from iso/out works (the #507
+        # artifact upload succeeded), only writing there fails.
+        run: BOOT_LOG=${{ runner.temp }}/boot-serial.log bash iso/boot-test.sh iso/out/*.iso
+      - name: Upload boot log
+        # Small standalone artifact: the serial log must not require
+        # downloading the 1.8 GB ISO artifact to inspect.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scarlixos-boot-log
+          path: ${{ runner.temp }}/boot-serial.log
+          retention-days: 14
+          if-no-files-found: warn
       - name: Upload ISO artifact
         # Always: a failed boot test must still yield the ISO and the
         # serial log as evidence (run #504 uploaded neither, forcing a
@@ -894,6 +913,6 @@ jobs:
           path: |
             iso/out/*.iso
             iso/out/SHA256SUMS
-            iso/out/boot-serial.log
+            ${{ runner.temp }}/boot-serial.log
           retention-days: 14
           if-no-files-found: warn
