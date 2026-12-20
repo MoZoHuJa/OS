@@ -1,0 +1,24 @@
+componentName: scarlix
+welcomeStyleCalamares: true
+welcomeExpandingLogo: true
+strings:
+    productName: ScarLiXoS
+    shortProductName: ScarLiXoS
+    version: Alpha
+    shortVersion: Alpha
+    versionedName: ScarLiXoS Alpha
+    shortVersionedName: ScarLiXoS Alpha
+    bootloaderEntryName: ScarLiXoS
+    productUrl: https://github.com/MoZoHuJa/OS
+    supportUrl: https://github.com/MoZoHuJa/OS
+    knownIssuesUrl: https://github.com/MoZoHuJa/OS
+    releaseNotesUrl: https://github.com/MoZoHuJa/OS
+images:
+    productLogo: ""
+    productIcon: ""
+    productWelcome: ""
+slideshow: show.qml
+style:
+    sidebarBackground: "#101018"
+    sidebarText: "#e8e8f0"
+    sidebarTextSelect: "#ffffff"

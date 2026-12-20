@@ -14,6 +14,10 @@ ok()  { echo "OK: $1"; }
 
 # --- structure -------------------------------------------------------------
 for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
+         calamares/PKGBUILD build-iso.sh boot-test.sh \
+         airootfs/etc/calamares/settings.conf \
+         airootfs/etc/calamares/branding/scarlix/branding.desc \
+         airootfs/usr/local/bin/scarlix-installer \
          airootfs/etc/hostname \
          airootfs/etc/mkinitcpio.conf.d/archiso.conf \
          airootfs/etc/systemd/system/scarlix-first-run.service \
@@ -36,6 +40,8 @@ if [[ -f "$customize" ]]; then
         || err "customize_airootfs.sh enable symlink target missing"
     grep -q 'chmod 0755 /usr/local/bin/scarlix-first-run' "$customize" \
         || err "customize_airootfs.sh does not set exec bit on scarlix-first-run"
+    grep -q 'chmod 0755 /usr/local/bin/scarlix-installer' "$customize" \
+        || err "customize_airootfs.sh does not set exec bit on scarlix-installer"
 fi
 # A checked-in enable entry would be a plain file with the target path
 # as text if uploaded without symlink mode — that must never ship.
@@ -43,6 +49,10 @@ fi
     || err "checked-in multi-user.target.wants entry present; enable via customize hook only"
 bash -n "$ISO_DIR/profiledef.sh" || err "profiledef.sh is not valid bash"
 bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run" || err "scarlix-first-run is not valid bash"
+bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-installer" || err "scarlix-installer is not valid bash"
+bash -n "$ISO_DIR/build-iso.sh" || err "build-iso.sh is not valid bash"
+bash -n "$ISO_DIR/boot-test.sh" || err "boot-test.sh is not valid bash"
+bash -n "$ISO_DIR/calamares/PKGBUILD" || err "calamares PKGBUILD is not valid bash"
 ok "structure"
 
 # --- version sync ----------------------------------------------------------
@@ -58,16 +68,28 @@ ok "version $iso_version matches VERSION"
 # --- package policy --------------------------------------------------------
 pkgs="$(grep -vE '^\s*#|^\s*$' "$ISO_DIR/packages.x86_64")"
 for required in base linux linux-firmware mkinitcpio-archiso grub \
-                btrfs-progs snapper networkmanager docker; do
+                btrfs-progs snapper networkmanager docker \
+                calamares cage qt6-wayland; do
     grep -qx "$required" <<<"$pkgs" || err "required package missing: $required"
 done
 # The overlay being retired and anything AUR-only must never enter the ISO.
-if grep -qiE 'endeavour|^yay$|^paru$|calamares' <<<"$pkgs"; then
-    err "forbidden package in ISO profile (endeavouros/yay/paru/calamares)"
+if grep -qiE 'endeavour|^yay$|^paru$' <<<"$pkgs"; then
+    err "forbidden package in ISO profile (endeavouros/yay/paru)"
+fi
+# Calamares is not in Arch extra: it may only enter the image from the
+# pinned own PKGBUILD built by iso/build-iso.sh, never from AUR.
+grep -q '^pkgname=calamares$' "$ISO_DIR/calamares/PKGBUILD" \
+    || err "calamares PKGBUILD pkgname mismatch"
+grep -qE "^sha256sums=\('[0-9a-f]{64}'\)" "$ISO_DIR/calamares/PKGBUILD" \
+    || err "calamares PKGBUILD must pin a sha256 of the upstream tarball"
+grep -q 'codeberg.org/Calamares/calamares/releases/download' "$ISO_DIR/calamares/PKGBUILD" \
+    || err "calamares PKGBUILD source must be the upstream release tarball"
+if grep -qiE 'aur\.archlinux|endeavour' "$ISO_DIR/calamares/PKGBUILD"; then
+    err "calamares PKGBUILD references AUR/EndeavourOS"
 fi
 dupes="$(sort <<<"$pkgs" | uniq -d)"
 [[ -z "$dupes" ]] || err "duplicate packages: $dupes"
-ok "packages ($(wc -l <<<"$pkgs") entries, no endeavouros/AUR/calamares)"
+ok "packages ($(wc -l <<<"$pkgs") entries, no endeavouros/AUR; calamares own-built)"
 
 # --- repository policy -----------------------------------------------------
 if grep -qiE '^\[.*endeavour' "$ISO_DIR/pacman.conf"; then
@@ -96,6 +118,85 @@ grep -q 'ConditionPathExists=!/var/lib/scarlix/.first-run-done' \
     "$ISO_DIR/airootfs/etc/systemd/system/scarlix-first-run.service" \
     || err "first-run unit missing run-once condition"
 ok "first-run skeleton is report-only"
+
+# --- calamares installer config (slice B) ----------------------------------
+# YAML validity (when PyYAML is available), module sequence sanity,
+# Btrfs subvolumes identical to the iso/README.md layout table, offline
+# install invariants (no downloads, installer removed from target).
+python3 - "$ISO_DIR" <<'PYEOF' || err "calamares config validation failed"
+import pathlib, re, sys
+iso = pathlib.Path(sys.argv[1])
+cal = iso / "airootfs/etc/calamares"
+errors = []
+try:
+    import yaml
+except ImportError:
+    yaml = None
+    print("NOTE: PyYAML unavailable, structural checks only")
+
+def load(path):
+    text = path.read_text()
+    if yaml is not None:
+        try:
+            return yaml.safe_load(text)
+        except Exception as e:
+            errors.append(f"{path.name}: invalid YAML: {e}")
+            return None
+    return text
+
+settings = load(cal / "settings.conf")
+known = {"welcome","locale","keyboard","partition","users","summary",
+         "mount","unpackfs","machineid","fstab","localecfg","networkcfg",
+         "hwclock","services-systemd","bootloader","shellprocess",
+         "packages","umount","finished"}
+seq_modules = []
+if isinstance(settings, dict):
+    if settings.get("branding") != "scarlix":
+        errors.append("settings.conf branding must be scarlix")
+    for phase in settings.get("sequence", []):
+        for _kind, mods in phase.items():
+            seq_modules += [m.split("@")[0] for m in mods]
+    unknown = set(seq_modules) - known
+    if unknown:
+        errors.append(f"unknown calamares modules in sequence: {sorted(unknown)}")
+    for required in ("partition","users","bootloader","packages","unpackfs"):
+        if required not in seq_modules:
+            errors.append(f"required module missing from sequence: {required}")
+    # every configured module file must exist for modules we configure
+    for conf in (cal / "modules").glob("*.conf"):
+        load(conf)
+mount = load(cal / "modules/mount.conf")
+readme = (iso / "README.md").read_text()
+layout = re.findall(r"^\| `(@[a-z_]*)` \| `([^`]+)`", readme, re.M)
+readme_map = {mount_point: "/" + sub for sub, mount_point in layout}
+if isinstance(mount, dict):
+    conf_map = {e["mountPoint"]: e["subvolume"]
+                for e in mount.get("btrfsSubvolumes", [])}
+    if conf_map != readme_map:
+        errors.append(f"btrfsSubvolumes {conf_map} != README layout {readme_map}")
+packages = load(cal / "modules/packages.conf")
+if isinstance(packages, dict):
+    if packages.get("update_db") or packages.get("update_system"):
+        errors.append("packages.conf must stay offline (update_db/update_system false)")
+    removed = [p for op in packages.get("operations", [])
+               for p in op.get("remove", [])]
+    for pkg in ("calamares", "cage"):
+        if pkg not in removed:
+            errors.append(f"packages.conf must remove {pkg} from the target")
+unpack = load(cal / "modules/unpackfs.conf")
+if isinstance(unpack, dict):
+    src = unpack["unpack"][0]["source"]
+    if not src.endswith("/scarlix/x86_64/airootfs.sfs"):
+        errors.append(f"unpackfs source does not match install_dir: {src}")
+for path in cal.rglob("*"):
+    if path.is_file() and re.search(r"endeavour|aur\.archlinux",
+                                    path.read_text(errors="ignore"), re.I):
+        errors.append(f"{path.relative_to(cal)} references EndeavourOS/AUR")
+for e in errors:
+    print(f"FAIL: {e}", file=sys.stderr)
+sys.exit(1 if errors else 0)
+PYEOF
+ok "calamares config (modules, btrfs layout = README, offline, branding)"
 
 if [[ $fail -ne 0 ]]; then
     echo "ISO profile validation FAILED" >&2

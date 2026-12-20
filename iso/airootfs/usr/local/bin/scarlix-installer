@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# ScarLiXoS live installer launcher (v21.1 slice B).
+# The live medium has no desktop (v21.5); Calamares runs in a minimal
+# cage Wayland kiosk session. Root is required for partitioning.
+set -euo pipefail
+
+if [[ "$(id -u)" -ne 0 ]]; then
+    exec sudo "$0" "$@"
+fi
+if ! command -v calamares >/dev/null 2>&1; then
+    echo "calamares is not installed in this live image" >&2
+    exit 1
+fi
+export QT_QPA_PLATFORM=wayland
+exec cage -- calamares -d

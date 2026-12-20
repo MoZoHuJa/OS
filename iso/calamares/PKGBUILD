@@ -1,0 +1,45 @@
+# ScarLiXoS own packaging of Calamares (v21.1 slice B).
+#
+# Calamares is NOT in the Arch core/extra/multilib repositories (checked
+# 2026-12-20: only AUR carries it). The ISO must not depend on AUR, so CI
+# builds this package from the pinned upstream release tarball into a
+# local repository that exists only for the ISO build (iso/build-iso.sh).
+# The installed system never sees this repository and Calamares is
+# removed from the target by the installer itself.
+pkgname=calamares
+pkgver=3.4.2
+pkgrel=1
+pkgdesc="Distribution-independent installer framework (ScarLiXoS ISO build)"
+arch=('x86_64')
+url="https://codeberg.org/Calamares/calamares"
+license=('GPL-3.0-or-later')
+depends=(
+  'kcoreaddons' 'kconfig' 'ki18n' 'kio' 'solid' 'kpmcore' 'yaml-cpp'
+  'boost-libs' 'hwinfo' 'qt6-svg' 'qt6-declarative' 'polkit-qt6'
+  'libpwquality' 'efibootmgr' 'icu' 'python' 'python-yaml' 'parted'
+  'squashfs-tools' 'gtk-update-icon-cache' 'libglvnd'
+)
+makedepends=(
+  'cmake' 'extra-cmake-modules' 'ninja' 'qt6-tools' 'boost'
+  'python-jsonschema'
+)
+source=("https://codeberg.org/Calamares/calamares/releases/download/v${pkgver}/calamares-${pkgver}.tar.gz")
+# SHA256 published with the upstream 3.4.2 release (Codeberg releases page).
+sha256sums=('733bbbb00dc9f84874bd5c22960952f317ea2537565431179fa2152b2fbfdccc')
+
+build() {
+  cmake -S "${pkgname}-${pkgver}" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DWITH_PYTHONQT=ON \
+    -DWITH_QT6=ON \
+    -DSKIP_MODULES="dracut dracutlukscfg initcpio initcpiocfg \
+      services-openrc services-s6 tracking interactiveterminal \
+      oemid rawfs dummyprocess dummypython dummycpp"
+  cmake --build build
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
+}

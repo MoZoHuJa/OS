@@ -1,7 +1,7 @@
 # ScarLiXoS ISO Alpha — minimal bootable base + ScarLiXoS prerequisites.
 # Deliberately NOT here: endeavouros-* (overlay being retired), yay/AUR
-# helpers (nothing in the image may depend on AUR), calamares (slice B
-# installer), desktop/gaming stack (v21.5), GPU drivers and CUDA (HW
+# helpers (nothing in the image may depend on AUR), desktop/gaming stack
+# (v21.5), GPU drivers and CUDA (HW
 # profiles, slice C), models (downloaded with hash verification, first-run).
 base
 linux
@@ -31,3 +31,10 @@ curl
 jq
 python
 neovim
+# Installer (slice B): calamares is NOT in Arch extra — it is built by CI
+# from iso/calamares/PKGBUILD (pinned upstream tarball) into a build-only
+# local repository; cage is the minimal Wayland kiosk for the live session.
+# Both are removed from the installed target by the installer itself.
+calamares
+cage
+qt6-wayland
