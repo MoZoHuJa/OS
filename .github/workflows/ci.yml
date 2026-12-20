@@ -882,13 +882,18 @@ jobs:
         timeout-minutes: 10
         run: |
           sudo apt-get update && sudo apt-get install -y qemu-system-x86
-          bash iso/boot-test.sh iso/out/*.iso
+          BOOT_LOG=iso/out/boot-serial.log bash iso/boot-test.sh iso/out/*.iso
       - name: Upload ISO artifact
+        # Always: a failed boot test must still yield the ISO and the
+        # serial log as evidence (run #504 uploaded neither, forcing a
+        # full rebuild just to inspect the failure).
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: scarlixos-iso
           path: |
             iso/out/*.iso
             iso/out/SHA256SUMS
+            iso/out/boot-serial.log
           retention-days: 14
-          if-no-files-found: error
+          if-no-files-found: warn
