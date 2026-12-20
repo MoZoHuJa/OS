@@ -150,7 +150,37 @@ grep -q 'console=ttyS0' "$ISO_DIR/syslinux/syslinux.cfg" \
     || err "syslinux.cfg missing serial console for the CI boot test"
 grep -qE '^DEFAULT ' "$ISO_DIR/syslinux/syslinux.cfg" \
     || err "syslinux.cfg has no DEFAULT entry (boot test must auto-boot)"
-ok "bootmodes bios.syslinux + uefi.grub, grub + syslinux menus"
+# Boot entry paths must be absolute from the ISO root, as in upstream
+# archiso releng (archiso_sys-linux.cfg). Run #504 built the ISO but the
+# QEMU boot test timed out with an empty serial log: the syslinux entry
+# used relative ../../%INSTALL_DIR%/... paths, which point above the
+# medium root from /syslinux/, so the kernel likely never started and
+# the bootloader error went only to the (absent) display. This validator
+# previously checked placeholders only, not the path shape.
+if grep -vE '^\s*#' "$ISO_DIR/syslinux/syslinux.cfg" | grep -qE '(^|[[:space:],])\.\./'; then
+    err "syslinux.cfg uses relative ../ paths; kernel/initrd paths must be absolute /%INSTALL_DIR%/..."
+fi
+for entry in 'LINUX /%INSTALL_DIR%/boot/x86_64/vmlinuz-linux' \
+             'LINUX /%INSTALL_DIR%/boot/x86_64/vmlinuz-linux-lts' \
+             'INITRD /%INSTALL_DIR%/boot/intel-ucode.img,/%INSTALL_DIR%/boot/amd-ucode.img,/%INSTALL_DIR%/boot/x86_64/initramfs-linux.img' \
+             'INITRD /%INSTALL_DIR%/boot/intel-ucode.img,/%INSTALL_DIR%/boot/amd-ucode.img,/%INSTALL_DIR%/boot/x86_64/initramfs-linux-lts.img'; do
+    grep -qF "$entry" "$ISO_DIR/syslinux/syslinux.cfg" \
+        || err "syslinux.cfg missing absolute boot entry: $entry"
+done
+if grep -vE '^\s*#' "$ISO_DIR/grub/grub.cfg" | grep -qE '(^|[[:space:]])\.\./'; then
+    err "grub.cfg uses relative ../ paths; kernel/initrd paths must be absolute /%INSTALL_DIR%/..."
+fi
+grep -qE '^SERIAL 0 115200$' "$ISO_DIR/syslinux/syslinux.cfg" \
+    || err "syslinux.cfg missing 'SERIAL 0 115200' (bootloader errors must reach the serial log)"
+for cfg in syslinux/syslinux.cfg grub/grub.cfg; do
+    [[ "$(grep -c 'earlyprintk=serial,ttyS0,115200' "$ISO_DIR/$cfg")" -eq 2 ]] \
+        || err "$cfg must carry earlyprintk=serial,ttyS0,115200 on both kernel entries"
+    [[ "$(grep -c 'console=ttyS0,115200' "$ISO_DIR/$cfg")" -eq 2 ]] \
+        || err "$cfg must carry console=ttyS0,115200 on both kernel entries"
+done
+grep -q 'BOOT_LOG' "$ISO_DIR/boot-test.sh" \
+    || err "boot-test.sh must keep the serial log at BOOT_LOG for CI artifacts"
+ok "bootmodes bios.syslinux + uefi.grub, grub + syslinux menus, absolute boot paths + serial"
 
 # --- first-run safety (slices A+C) -----------------------------------------
 # First-run stays read-only apart from its own report/markers: no

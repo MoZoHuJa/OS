@@ -1,8 +1,12 @@
 # ScarLiXoS Arch ISO Alpha — archiso profile (v21.1 slices A+B)
 
 Slice A defined the profile skeleton; slice B adds the Calamares
-installer configuration and the first real CI build. Until the
-`iso-build` CI job has run green, no tested bootable image exists.
+installer configuration and the first real CI build. The ISO built for
+the first time in CI run #504 (2026-12-20), but the QEMU boot test
+timed out with an empty serial log; the boot-path fix (absolute
+syslinux paths, SERIAL, earlyprintk, artifact always) is unproven
+until the next `iso-build` run. Until that job has run green, no
+tested bootable image exists.
 
 ## Build
 
