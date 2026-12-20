@@ -28,7 +28,11 @@ for f in profiledef.sh packages.x86_64 pacman.conf grub/grub.cfg \
          airootfs/usr/local/bin/scarlix-first-run \
          airootfs/usr/local/bin/scarlix-hw-detect \
          airootfs/usr/local/bin/scarlix-first-run-wizard \
-         tests/test-firstrun.sh; do
+         airootfs/usr/local/bin/scarlix-rollback \
+         sign-release.sh verify-iso.sh generate-sbom.sh \
+         update-manifest.sh check-update.sh \
+         release-signing-key.asc RELEASE.md \
+         tests/test-firstrun.sh tests/test-slice-d.sh; do
     [[ -f "$ISO_DIR/$f" ]] || err "missing iso/$f"
 done
 # The enable symlink and exec bits are created at build time by the
@@ -52,6 +56,8 @@ if [[ -f "$customize" ]]; then
         || err "customize_airootfs.sh does not set exec bit on scarlix-hw-detect"
     grep -q 'chmod 0755 /usr/local/bin/scarlix-first-run-wizard' "$customize" \
         || err "customize_airootfs.sh does not set exec bit on scarlix-first-run-wizard"
+    grep -q 'chmod 0755 /usr/local/bin/scarlix-rollback' "$customize" \
+        || err "customize_airootfs.sh does not set exec bit on scarlix-rollback"
 fi
 # A checked-in enable entry would be a plain file with the target path
 # as text if uploaded without symlink mode — that must never ship.
@@ -63,6 +69,12 @@ bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-installer" || err "scarlix-inst
 bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-hw-detect" || err "scarlix-hw-detect is not valid bash"
 bash -n "$ISO_DIR/airootfs/usr/local/bin/scarlix-first-run-wizard" || err "scarlix-first-run-wizard is not valid bash"
 bash -n "$ISO_DIR/tests/test-firstrun.sh" || err "test-firstrun.sh is not valid bash"
+bash -n "$ISO_DIR/tests/test-slice-d.sh" || err "test-slice-d.sh is not valid bash"
+for s in sign-release.sh verify-iso.sh generate-sbom.sh \
+         update-manifest.sh check-update.sh \
+         airootfs/usr/local/bin/scarlix-rollback; do
+    bash -n "$ISO_DIR/$s" || err "$s is not valid bash"
+done
 bash -n "$ISO_DIR/build-iso.sh" || err "build-iso.sh is not valid bash"
 bash -n "$ISO_DIR/boot-test.sh" || err "boot-test.sh is not valid bash"
 bash -n "$ISO_DIR/calamares/PKGBUILD" || err "calamares PKGBUILD is not valid bash"
@@ -356,6 +368,48 @@ for e in errors:
 sys.exit(1 if errors else 0)
 PYEOF
 ok "calamares config (modules, btrfs layout = README, offline, branding)"
+
+# --- release plumbing (slice D) --------------------------------------------
+# Signing key only from the environment/CI secret, never the repo;
+# unsigned builds warn loudly; verification refuses the placeholder
+# key; update check is fail-closed; SBOM comes from the image package
+# database; rollback is dry-run by default.
+if grep -rq 'PRIVATE KEY[ ]BLOCK' "$ISO_DIR" --exclude-dir=out; then
+    err "private key material in iso/ — signing keys never enter the repo"
+fi
+grep -q 'SCARLIX_SIGNING_KEY_ASC' "$ISO_DIR/sign-release.sh" \
+    || err "sign-release.sh must take the key from the environment"
+grep -q 'stays UNSIGNED' "$ISO_DIR/sign-release.sh" \
+    || err "sign-release.sh must warn loudly when unsigned"
+grep -q 'PLACEHOLDER' "$ISO_DIR/verify-iso.sh" \
+    || err "verify-iso.sh must refuse the placeholder public key"
+grep -q 'scarlix.update/v1' "$ISO_DIR/update-manifest.sh" \
+    || err "update-manifest.sh missing scarlix.update/v1 schema"
+grep -q 'allow-unsigned' "$ISO_DIR/check-update.sh" \
+    || err "check-update.sh must refuse unsigned manifests by default"
+grep -q 'CycloneDX' "$ISO_DIR/generate-sbom.sh" \
+    || err "generate-sbom.sh must emit CycloneDX"
+grep -q 'var/lib/pacman/local' "$ISO_DIR/build-iso.sh" \
+    || err "build-iso.sh must generate the SBOM from the image package database"
+grep -q 'update-manifest.sh' "$ISO_DIR/build-iso.sh" \
+    || err "build-iso.sh must generate the update manifest"
+grep -q 'dry-run: nothing changed' "$ISO_DIR/airootfs/usr/local/bin/scarlix-rollback" \
+    || err "scarlix-rollback must default to dry-run"
+grep -q 'yes-i-understand' "$ISO_DIR/airootfs/usr/local/bin/scarlix-rollback" \
+    || err "scarlix-rollback --apply must need explicit confirmation"
+if [[ -f "$CI_YML" ]]; then
+    grep -q 'sign-release.sh' "$CI_YML" \
+        || err "ci.yml missing the release signing step"
+    grep -q 'SCARLIX_CHANNEL' "$CI_YML" \
+        || err "ci.yml must pass the update channel to the build"
+    grep -q 'cdx.json' "$CI_YML" \
+        || err "ci.yml must upload the SBOM artifact"
+    grep -q 'update-manifest.json' "$CI_YML" \
+        || err "ci.yml must upload the update manifest artifact"
+fi
+bash "$ISO_DIR/tests/test-slice-d.sh" >/dev/null \
+    || err "slice-d fixture tests failed"
+ok "release plumbing: signing/SBOM/update/rollback (slice D)"
 
 if [[ $fail -ne 0 ]]; then
     echo "ISO profile validation FAILED" >&2

@@ -1,15 +1,13 @@
-# ScarLiXoS Arch ISO Alpha — archiso profile (v21.1 slices A+B)
+# ScarLiXoS Arch ISO Alpha — archiso profile (v21.1 slices A–D)
 
 Slice A defined the profile skeleton; slice B adds the Calamares
 installer configuration and the first real CI build. The ISO built for
-the first time in CI run #504 (2026-12-20). By run #513 the ISO
-booted kernel + systemd in headless QEMU, but systemd-firstboot
-waited on the serial console for a timezone answer; the live medium
-now presets hostname/locale/keymap/timezone (releng pattern, UTC —
-Calamares sets the real values on the installed system) and the boot
-test passes on userspace markers, failing fast on the firstboot
-prompt. Until that job has run green, no tested bootable image
-exists.
+the first time in CI run #504 (2026-12-20); run #516 boot-tested
+green in headless QEMU (BIOS/syslinux, 32s) after the boot-path,
+boot-log, microcode-reference and systemd-firstboot fixes. Slice D
+adds release plumbing: checksum signing, update-channel manifest,
+rollback tool and SBOM (see `iso/RELEASE.md`). UEFI boot, Calamares
+install, LUKS/dual-boot and hardware acceptance are still unproven.
 
 ## Build
 
@@ -105,9 +103,13 @@ and models are untouched by a system rollback.
   first-run wizard with opt-ins off by default. Starter-model download
   and self-test stay with install.sh/doctor; family profiles are
   ScarliHQ profile files, not wizard state.
-- **D — Signing + update channel**: ISO checksum/signature and
-  verification guide, stable/edge channels, snapshot-before-update and
-  rollback drill, SBOM generation at build time.
+- **D — Signing + update channel** (this slice): detached GPG
+  signature of `SHA256SUMS` + update manifest when the CI secret
+  exists (loud warning otherwise; key publication is Morena's
+  offline step, `iso/RELEASE.md`), stable/edge manifest +
+  fail-closed client check, `scarlix-rollback` (dry-run default) +
+  drill checklist, CycloneDX SBOM + third-party notices generated
+  from the image package database. Applying updates is D2.
 
 Hardware acceptance (clean install on class-A and CPU-only machines,
 rollback drill, encryption/dual-boot in VM) stays a v21.1 DoD gate and
