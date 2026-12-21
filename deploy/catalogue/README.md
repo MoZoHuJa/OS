@@ -1,8 +1,10 @@
 # ScarLiXoS service catalogue v1 (v21.5 slice B)
 
-Curated, deliberately small: media, files, notes, monitoring.
-This is not an app store — every entry is reviewed by the operator
-before it is signed.
+Curated, deliberately small: media, files, notes, monitoring, and
+(v21.6 slice A) comfyui — a GPL-3.0 creative service kept isolated
+from the MIT core, GPU use only through creative-mode admission
+(see `docs/MEDIA_VOICE.md`). This is not an app store — every
+entry is reviewed by the operator before it is signed.
 
 ## Package format (`scarlix.package/v1`)
 

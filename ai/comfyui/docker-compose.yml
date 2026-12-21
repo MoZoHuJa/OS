@@ -13,10 +13,18 @@ services:
     image: ghcr.io/ai-dock/comfyui:v2-cuda-12.1.1-base-22.04-v0.2.7
     container_name: comfyui
     restart: unless-stopped
+    # v21.6 slice A: ComfyUI is an isolated GPL-3.0 service, never
+    # linked into the MIT core (docs/MEDIA_VOICE.md). No privileged
+    # mode, no host networking, no docker.sock, named volumes only;
+    # GPU use goes through creative-mode admission. The signed
+    # catalogue package (deploy/catalogue/comfyui.package.json.template)
+    # is the target install path; this stack stays opt-in legacy.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:8188:8188"]
     volumes:
-      - /var/lib/scarlix/comfyui/models:/ComfyUI/models
-      - /var/lib/scarlix/comfyui/output:/ComfyUI/output
+      - comfyui-models:/ComfyUI/models
+      - comfyui-output:/ComfyUI/output
     environment:
       - CLI_ARGS=--listen 0.0.0.0 --port 8188
       - NVIDIA_VISIBLE_DEVICES=0
@@ -26,5 +34,8 @@ services:
           devices: [{driver: nvidia, device_ids: ['0'], capabilities: [gpu]}]
     networks: [scarlix-net]
     profiles: [creative]
+volumes:
+  comfyui-models:
+  comfyui-output:
 networks:
   scarlix-net: {external: true}
