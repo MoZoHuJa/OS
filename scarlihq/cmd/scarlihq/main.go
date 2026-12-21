@@ -39,6 +39,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/reservation"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/reservationops"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/scarlix_mode"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/voice"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/webui"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/workload"
 )
@@ -1166,6 +1167,37 @@ func main() {
 		log.Printf("Media enabled (/api/media/models|jobs — %d models in licence inventory, VRAM budget %d bytes, outputs %s; creative-mode admission, executor not wired yet so jobs refuse executor_unavailable; v21.6 slice B)", len(mediaCfg.Models), mediaCfg.TotalVRAMBytes, mediaCfg.OutputRoot)
 	} else {
 		log.Printf("Media disabled; set SCARLIHQ_MEDIA_ENABLED=true + SCARLIHQ_MEDIA_CONFIG=<path> + SCARLIHQ_MEDIA_STATE=<path> to enable (/api/media/* — v21.6 slice B)")
+	}
+
+	// v21.6 slice C: voice service behind the slice A contract.
+	// Opt-in; disabled (default), /api/voice/* does not exist.
+	// Enabled requires the root-owned config (per-profile
+	// capabilities + storage consent, ASR/TTS licence inventory).
+	// No engine is selected yet — sherpa-onnx vs whisper.cpp is
+	// decided by the Slovak hardware test (the evaluate harness)
+	// — so transcribe/synthesize/evaluate refuse
+	// engine_unavailable, and risky commands refuse without the
+	// approval gate, both fail-closed.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_VOICE_ENABLED")), "true") {
+		cfgPath := strings.TrimSpace(os.Getenv("SCARLIHQ_VOICE_CONFIG"))
+		if cfgPath == "" {
+			log.Fatal("voice enabled but SCARLIHQ_VOICE_CONFIG is missing (root-owned config, never guessed)")
+		}
+		voiceCfg, err := voice.LoadConfig(cfgPath)
+		if err != nil {
+			log.Fatalf("voice config rejected: %v", err)
+		}
+		voiceSvc := &voice.Service{
+			Cfg: voiceCfg,
+			Audit: func(a voice.AuditRecord) {
+				log.Printf("AUDIT voice profile=%s action=%s model=%s stored=%v decision=%s reason=%s", a.Profile, a.Action, a.ModelID, a.Stored, a.Decision, a.Reason)
+			},
+		}
+		voiceHandler := &voice.Handler{Svc: voiceSvc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
+		voiceHandler.RegisterRoutes(mux)
+		log.Printf("Voice enabled (/api/voice/models|transcribe|synthesize|command|evaluate — %d profiles, %d ASR models, %d TTS voices; no engine selected yet so transcribe/synthesize/evaluate refuse engine_unavailable until the Slovak hardware test; v21.6 slice C)", len(voiceCfg.Profiles), len(voiceCfg.ASRModels), len(voiceCfg.TTSVoices))
+	} else {
+		log.Printf("Voice disabled; set SCARLIHQ_VOICE_ENABLED=true + SCARLIHQ_VOICE_CONFIG=<path> to enable (/api/voice/* — v21.6 slice C)")
 	}
 
 	apiHandler.RegisterRoutes(mux)

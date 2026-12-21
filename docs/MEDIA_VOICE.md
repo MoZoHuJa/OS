@@ -113,3 +113,46 @@ Disabled, the routes do not exist.
   admitted jobs refuse `executor_unavailable` and reserve nothing.
   Wiring it needs the signed package installed by the deploy
   executor and hardware acceptance — neither is proven yet.
+
+## Slice C: voice service and Slovak measurement harness (opt-in)
+
+`SCARLIHQ_VOICE_ENABLED=true` + `SCARLIHQ_VOICE_CONFIG=<path>`
+mounts `/api/voice/models|transcribe|synthesize|command|evaluate`
+(profile Bearer token). Disabled, the routes do not exist.
+
+- The root-owned config (`scarlix.voice/v1`) declares per profile
+  the closed capability set (`voice.transcribe`,
+  `voice.synthesize`, `voice.command`) and whether storing
+  recordings is consented to, plus the ASR model / TTS voice
+  licence inventory (candidate engine, language, licence per
+  row). Malformed config fails startup. A caller can never grant
+  itself a capability or consent: both come from the config,
+  never from the request body (unknown fields such as
+  `capabilities`, `consent` or `approved` are rejected by name).
+  An admin/household token gets no implicit grant either — its
+  profile name must be declared like any other.
+- Recordings are discarded unless the profile consented in the
+  config AND the request asks to store AND a `storage_root` is
+  configured; a stored recording lands 0600 under
+  `<storage_root>/<profile>/`. The audit records identity,
+  capability, model and decision — never audio or text.
+- A voice command is a proposal: read-only intents pass with
+  `voice.command`; a risky command passes only when the approval
+  gate approves it. The caller's own approval claim is ignored,
+  and without a gate wired in it refuses.
+- **No engine is selected.** sherpa-onnx and whisper.cpp remain
+  candidates; without a transcriber/synthesizer wired in,
+  transcribe/synthesize/evaluate refuse `engine_unavailable`
+  (503), fail-closed like the media executor.
+- `POST /api/voice/evaluate` is the measurement harness for the
+  Slovak hardware test: it runs the agreed fixture
+  (`scarlix.voice-test/v1`) through a candidate model and returns
+  a `scarlix.voice-eval/v1` report — per-case and per-category
+  WER (diacritics preserved), completeness and missing cases.
+  Recordings are supplied per case ID, collected with profile
+  consent, and are never stored by the harness. An incomplete
+  report must not decide the engine; `CompareReports` recommends
+  a candidate only when both reports are complete and the mean
+  WER differs by more than 0.02 — otherwise the honest verdict is
+  to measure more. If Slovak quality misses the agreed bar,
+  voice ships as experimental, not as a family feature.
