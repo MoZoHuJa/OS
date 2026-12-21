@@ -1,0 +1,40 @@
+{
+  "backup": {
+    "note": "outputs are per-profile data; models are re-obtainable from verified manifests",
+    "volumes": [
+      "comfyui-output"
+    ]
+  },
+  "category": "creative",
+  "definition": {
+    "health_path": "/",
+    "id": "comfyui",
+    "image": "REPLACE-ME/comfyui@sha256:REPLACE_WITH_REAL_DIGEST",
+    "name": "ComfyUI",
+    "permissions": [
+      "gpu",
+      "network.loopback"
+    ],
+    "ports": [
+      8188
+    ],
+    "volumes": [
+      "comfyui-models",
+      "comfyui-output"
+    ]
+  },
+  "description": "ComfyUI creative workload (template) \u2014 TEMPLATE: pin a real digest, review permissions/licences, sign offline before use. GPL-3.0 service, isolated from the MIT core; GPU use only through creative-mode admission. Unsigned templates are refused by the catalogue loader.",
+  "id": "comfyui",
+  "licences": [
+    {
+      "name": "ComfyUI",
+      "spdx": "GPL-3.0-only",
+      "url": "https://github.com/comfyanonymous/ComfyUI"
+    }
+  ],
+  "publisher": "scarlix",
+  "schema": "scarlix.package/v1",
+  "signature": "",
+  "signer_key_id": "",
+  "version": "0.0.0"
+}

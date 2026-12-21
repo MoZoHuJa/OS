@@ -1,0 +1,84 @@
+{
+  "cases": [
+    {
+      "category": "command",
+      "id": "sk-command-01",
+      "notes": "short household command",
+      "reference": "Zapni svetlo v ob\u00fdva\u010dke."
+    },
+    {
+      "category": "command",
+      "id": "sk-command-02",
+      "notes": "mode switch intent",
+      "reference": "Prepni po\u010d\u00edta\u010d do hern\u00e9ho re\u017eimu."
+    },
+    {
+      "category": "command",
+      "id": "sk-command-03",
+      "notes": "two-step command",
+      "reference": "Zastav prehr\u00e1vanie a st\u00ed\u0161 hlasitos\u0165."
+    },
+    {
+      "category": "question",
+      "id": "sk-question-01",
+      "notes": "question intonation",
+      "reference": "Ko\u013eko je hod\u00edn a ak\u00e9 bude dnes po\u010dasie?"
+    },
+    {
+      "category": "question",
+      "id": "sk-question-02",
+      "notes": "time question",
+      "reference": "Kedy sa za\u010d\u00edna ve\u010dern\u00fd film?"
+    },
+    {
+      "category": "number",
+      "id": "sk-number-01",
+      "notes": "spoken time",
+      "reference": "Nastav bud\u00edk na \u0161es\u0165 tridsa\u0165 r\u00e1no."
+    },
+    {
+      "category": "number",
+      "id": "sk-number-02",
+      "notes": "negative number",
+      "reference": "Teplota je m\u00ednus tri stupne a f\u00faka vietor."
+    },
+    {
+      "category": "number",
+      "id": "sk-number-03",
+      "notes": "date and hour",
+      "reference": "Stretneme sa dvadsiateho prv\u00e9ho decembra o sedemn\u00e1stej."
+    },
+    {
+      "category": "diacritics",
+      "id": "sk-diacritics-01",
+      "notes": "\u017e, \u010d, \u00f3",
+      "reference": "\u017dlt\u00fd \u010daj s citr\u00f3nom stoj\u00ed na kuchynskom stole."
+    },
+    {
+      "category": "diacritics",
+      "id": "sk-diacritics-02",
+      "notes": "\u010f, \u00ed, \u0161, \u00e1",
+      "reference": "\u010eakujem, pr\u00edli\u0161 hor\u00faca polievka sa ned\u00e1 jes\u0165."
+    },
+    {
+      "category": "diacritics",
+      "id": "sk-diacritics-03",
+      "notes": "\u0148, \u013e, \u00fa \u2014 hard cases",
+      "reference": "\u0147u\u0148u a \u013dubo\u0161 i\u0161li cez \u0148u\u0148av\u00fa l\u00faku."
+    },
+    {
+      "category": "long",
+      "id": "sk-long-01",
+      "notes": "long sentence, commas",
+      "reference": "Ke\u010f sa vr\u00e1time domov, najprv nak\u0155mime ma\u010dku, potom zapneme po\u010d\u00edta\u010d a pozrieme si fotografie z v\u00fdletu."
+    },
+    {
+      "category": "long",
+      "id": "sk-long-02",
+      "notes": "reminder with list",
+      "reference": "Pros\u00edm \u0165a, pripome\u0148 mi zajtra r\u00e1no, \u017ee m\u00e1m zobra\u0165 doklady, k\u013e\u00fa\u010de a nab\u00edja\u010dku na telef\u00f3n."
+    }
+  ],
+  "language": "sk",
+  "schema": "scarlix.voice-test/v1"
+}
