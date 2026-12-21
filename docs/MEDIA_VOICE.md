@@ -83,3 +83,33 @@ offline operation), the deploy executor actually installing the
 signed package, ASR/TTS quality in Slovak for either candidate,
 wake/VAD streaming, and voice through the gateway/Kernel API.
 Those are the following v21.6 slices and the hardware test.
+
+## Slice B: job service behind admission (opt-in)
+
+`SCARLIHQ_MEDIA_ENABLED=true` + `SCARLIHQ_MEDIA_CONFIG=<path>` +
+`SCARLIHQ_MEDIA_STATE=<path>` mounts `/api/media/models|jobs`
+(profile Bearer token, jobs profile-isolated, admin sees all).
+Disabled, the routes do not exist.
+
+- The root-owned config (`scarlix.media/v1`) declares the VRAM
+  budget, the per-profile output root, the custom-node allowlist
+  and the model licence inventory. Malformed config fails startup;
+  capacity is declared, never guessed. The same allowlist is
+  declared at install time as `custom_nodes` in the signed deploy
+  definition and enforced again at job admission.
+- A job (`POST /api/media/jobs`, typed body: model, custom nodes,
+  VRAM — no image/command/path/port/workflow) is admitted only
+  through `EvaluateComfyUI`: creative mode, manifest verified by
+  the production gate, inventory licence matching the manifest
+  licence, allowlisted nodes, VRAM fitting what running jobs have
+  not reserved. Refusal is data (`state: refused` + reason codes).
+- The reservation is recorded in the durable 0600 job ledger
+  before execution and released at the terminal state
+  (completed/failed/cancelled). A process restart marks running
+  jobs failed/interrupted and releases their reservation; nothing
+  is silently resumed. Outputs belong to
+  `<output_root>/<profile>/<job>/` (0700), basenames only.
+- The executor (isolated ComfyUI API client) is **not wired yet**:
+  admitted jobs refuse `executor_unavailable` and reserve nothing.
+  Wiring it needs the signed package installed by the deploy
+  executor and hardware acceptance — neither is proven yet.

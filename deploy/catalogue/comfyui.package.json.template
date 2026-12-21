@@ -7,6 +7,7 @@
   },
   "category": "creative",
   "definition": {
+    "custom_nodes": [],
     "health_path": "/",
     "id": "comfyui",
     "image": "REPLACE-ME/comfyui@sha256:REPLACE_WITH_REAL_DIGEST",
