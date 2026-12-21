@@ -1,0 +1,57 @@
+diff --git a/files/usr/local/bin/scarlix-smoke-test.sh b/files/usr/local/bin/scarlix-smoke-test.sh
+index 0e8d84f..f3665ec 100755
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6704,6 +6704,44 @@ check_70_media_voice_v21_6() {
+     pass "v21.6 slice A: ComfyUI admission boundary, voice contract, Slovak fixture"
+ }
+ 
++
++# check_71 — v21.6 slice B media service: ComfyUI jobs behind
++# admission in the running process, opt-in, fail-closed without
++# an executor; allowlist in the deploy definition.
++check_71_media_service_v21_6() {
++    echo "--- [71] v21.6 media service (jobs behind admission, opt-in)"
++    local f
++    for f in scarlihq/internal/media/service.go \
++             scarlihq/internal/media/handler.go \
++             scarlihq/internal/media/service_test.go; do
++        if [[ ! -f "$REPO_DIR/$f" ]]; then
++            fail "missing $f (v21.6 slice B)"
++            return
++        fi
++    done
++    if ! grep -q 'scarlix.media/v1' "$REPO_DIR/scarlihq/internal/media/service.go"; then
++        fail "media config schema missing (v21.6 slice B)"
++        return
++    fi
++    if ! grep -q 'executor_unavailable' "$REPO_DIR/scarlihq/internal/media/service.go"; then
++        fail "media service must refuse fail-closed without an executor"
++        return
++    fi
++    if ! grep -q 'SCARLIHQ_MEDIA_ENABLED' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
++        fail "media service must be opt-in in main (v21.6 slice B)"
++        return
++    fi
++    if ! grep -q 'custom_nodes' "$REPO_DIR/deploy/catalogue/comfyui.package.json.template"; then
++        fail "comfyui definition must declare the custom-node allowlist"
++        return
++    fi
++    if ! grep -q 'CustomNodes' "$REPO_DIR/scarlihq/internal/deploy/deploy.go"; then
++        fail "deploy definition must validate custom_nodes (v21.6 slice B)"
++        return
++    fi
++    pass "v21.6 slice B: media job service behind admission, opt-in, fail-closed"
++}
++
+ # ===========================================================================
+ # Explicit schedule, verified against the defined check_* functions before
+ # execution — the summary reports the number of checks actually executed.
+@@ -6779,6 +6817,7 @@ SMOKE_CHECKS=(
+     check_68_desktop_v21_5
+     check_69_gaming_v21_5
+     check_70_media_voice_v21_6
++    check_71_media_service_v21_6
+ )
+ 
+ run_check() {
