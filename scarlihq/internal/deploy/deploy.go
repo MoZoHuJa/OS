@@ -61,9 +61,10 @@ func (o Operation) Valid() bool {
 }
 
 var (
-	serviceIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
-	digestRe    = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
-	volumeRe    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+	serviceIDRe  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
+	digestRe     = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+	volumeRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+	customNodeRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 )
 
 // Definition is one root-owned service definition. Privileged and
@@ -78,6 +79,10 @@ type Definition struct {
 	Volumes     []string `json:"volumes,omitempty"` // named volumes only
 	Permissions []string `json:"permissions,omitempty"`
 	HealthPath  string   `json:"health_path,omitempty"`
+	// CustomNodes is the reviewed custom-node allowlist for
+	// creative services (v21.6 slice B): declared at install time
+	// in the signed definition, enforced again at job admission.
+	CustomNodes []string `json:"custom_nodes,omitempty"`
 	Privileged  bool     `json:"privileged,omitempty"`
 	HostNetwork bool     `json:"host_network,omitempty"`
 }
@@ -110,6 +115,13 @@ func (d Definition) Validate() error {
 		if strings.Contains(v, "docker.sock") || !volumeRe.MatchString(v) {
 			return fmt.Errorf("%w: %s volume %q is not a plain named volume (host paths and docker.sock are refused)", ErrDefinition, d.ID, v)
 		}
+	}
+	seenNodes := map[string]bool{}
+	for _, n := range d.CustomNodes {
+		if !customNodeRe.MatchString(n) || seenNodes[n] {
+			return fmt.Errorf("%w: %s bad or duplicate custom node %q", ErrDefinition, d.ID, n)
+		}
+		seenNodes[n] = true
 	}
 	if d.HealthPath != "" && !strings.HasPrefix(d.HealthPath, "/") {
 		return fmt.Errorf("%w: %s health_path must be absolute", ErrDefinition, d.ID)

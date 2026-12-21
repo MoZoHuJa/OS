@@ -30,6 +30,7 @@ import (
 	"github.com/MoZoHuJa/OS/scarlihq/internal/inventory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/lifecycle"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/mcp"
+	"github.com/MoZoHuJa/OS/scarlihq/internal/media"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/memory"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/modelmeta"
 	"github.com/MoZoHuJa/OS/scarlihq/internal/nodeidentity"
@@ -1129,6 +1130,42 @@ func main() {
 		log.Printf("Deploy enabled (/api/deploy/catalogue|services|proposals — %d definitions from %s, state %s; typed operations only, admin approval gate, executor not wired yet so approvals refuse fail-closed; v21.5 slice B signed catalogue via SCARLIHQ_DEPLOY_CATALOGUE)", len(defs), defsDir, stateFile)
 	} else {
 		log.Printf("Deploy disabled; set SCARLIHQ_DEPLOY_ENABLED=true + SCARLIHQ_DEPLOY_DEFINITIONS=<dir> + SCARLIHQ_DEPLOY_STATE=<path> to enable (/api/deploy/* — v21.5 slice A)")
+	}
+
+	// v21.6 slice B: ComfyUI job service behind admission. Opt-in;
+	// disabled (default), /api/media/* does not exist. Enabled
+	// requires the root-owned config (VRAM budget, output root,
+	// custom-node allowlist, model licence inventory) and the job
+	// ledger path. Manifest verification is the production gate;
+	// the executor (isolated ComfyUI API client) is not wired yet,
+	// so admitted jobs refuse executor_unavailable and reserve
+	// nothing — fail-closed, like the deploy executor.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_MEDIA_ENABLED")), "true") {
+		cfgPath := strings.TrimSpace(os.Getenv("SCARLIHQ_MEDIA_CONFIG"))
+		stateFile := strings.TrimSpace(os.Getenv("SCARLIHQ_MEDIA_STATE"))
+		if cfgPath == "" || stateFile == "" {
+			log.Fatal("media enabled but SCARLIHQ_MEDIA_CONFIG and/or SCARLIHQ_MEDIA_STATE is missing (root-owned config + job ledger, never guessed)")
+		}
+		mediaCfg, err := media.LoadConfig(cfgPath)
+		if err != nil {
+			log.Fatalf("media config rejected: %v", err)
+		}
+		mediaSvc := &media.Service{
+			Cfg: mediaCfg, StatePath: stateFile,
+			Mode: mode.Current,
+			Gate: func(modelID string) (bool, string) {
+				g := modelmeta.ProductionManifestGate(modelID)
+				return g.Verified(), g.License
+			},
+			Audit: func(j media.Job) {
+				log.Printf("AUDIT media profile=%s job=%s model=%s state=%s reasons=%v", j.ProfileID, j.ID, j.ModelID, j.State, j.Reasons)
+			},
+		}
+		mediaHandler := &media.Handler{Svc: mediaSvc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
+		mediaHandler.RegisterRoutes(mux)
+		log.Printf("Media enabled (/api/media/models|jobs — %d models in licence inventory, VRAM budget %d bytes, outputs %s; creative-mode admission, executor not wired yet so jobs refuse executor_unavailable; v21.6 slice B)", len(mediaCfg.Models), mediaCfg.TotalVRAMBytes, mediaCfg.OutputRoot)
+	} else {
+		log.Printf("Media disabled; set SCARLIHQ_MEDIA_ENABLED=true + SCARLIHQ_MEDIA_CONFIG=<path> + SCARLIHQ_MEDIA_STATE=<path> to enable (/api/media/* — v21.6 slice B)")
 	}
 
 	apiHandler.RegisterRoutes(mux)
