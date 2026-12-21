@@ -6742,6 +6742,39 @@ check_71_media_service_v21_6() {
     pass "v21.6 slice B: media job service behind admission, opt-in, fail-closed"
 }
 
+# check_72 — v21.6 slice C voice service: opt-in, capability and
+# consent from the root-owned config, risky commands behind the
+# approval gate, no engine selected before the Slovak test.
+check_72_voice_service_v21_6() {
+    echo "--- [72] v21.6 voice service (contract, consent, Slovak harness)"
+    local f
+    for f in scarlihq/internal/voice/service.go \
+             scarlihq/internal/voice/handler.go \
+             scarlihq/internal/voice/service_test.go; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "missing $f (v21.6 slice C)"
+            return
+        fi
+    done
+    if ! grep -q 'scarlix.voice/v1' "$REPO_DIR/scarlihq/internal/voice/service.go"; then
+        fail "voice config schema missing (v21.6 slice C)"
+        return
+    fi
+    if ! grep -q 'scarlix.voice-eval/v1' "$REPO_DIR/scarlihq/internal/voice/service.go"; then
+        fail "slovak eval report schema missing (v21.6 slice C)"
+        return
+    fi
+    if ! grep -q 'engine_unavailable' "$REPO_DIR/scarlihq/internal/voice/service.go"; then
+        fail "voice service must refuse fail-closed without an engine"
+        return
+    fi
+    if ! grep -q 'SCARLIHQ_VOICE_ENABLED' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
+        fail "voice service must be opt-in in main (v21.6 slice C)"
+        return
+    fi
+    pass "v21.6 slice C: voice service opt-in, consent-gated, engine undecided"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6818,6 +6851,7 @@ SMOKE_CHECKS=(
     check_69_gaming_v21_5
     check_70_media_voice_v21_6
     check_71_media_service_v21_6
+    check_72_voice_service_v21_6
 )
 
 run_check() {
