@@ -1,0 +1,50 @@
+diff --git a/files/usr/local/bin/scarlix-smoke-test.sh b/files/usr/local/bin/scarlix-smoke-test.sh
+index 7c015e6..970f4ef 100755
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6847,6 +6847,37 @@ check_74_hw_acceptance_v21_7() {
+     pass "v21.7 slice A: HW acceptance matrix A/B/C, UNVERIFIED default"
+ }
+ 
++
++# check_75 — v21.7 slice B backup/restore and update apply: encrypted
++# backup (AES-256-GCM), dry-run restore, approval gates, migrations.
++check_75_backup_update_v21_7() {
++    echo "--- [75] v21.7 backup/restore and update apply (encrypted, approval-gated)"
++    local f
++    for f in scarlihq/internal/backup/backup.go \
++             scarlihq/internal/backup/update.go \
++             scarlihq/internal/backup/backup_test.go \
++             scarlihq/cmd/scarlix-backup/main.go \
++             docs/BACKUP_UPDATE.md; do
++        if [[ ! -f "$REPO_DIR/$f" ]]; then
++            fail "missing $f (v21.7 slice B)"
++            return
++        fi
++    done
++    if ! grep -q 'scarlix.backup/v1' "$REPO_DIR/scarlihq/internal/backup/backup.go"; then
++        fail "backup schema must be scarlix.backup/v1"
++        return
++    fi
++    if ! grep -q 'no snapshotter wired' "$REPO_DIR/scarlihq/internal/backup/update.go"; then
++        fail "update must refuse to apply without a pre-update snapshot (v21.7 slice B)"
++        return
++    fi
++    if ! grep -q 'SCARLIX_BACKUP_PASSPHRASE' "$REPO_DIR/scarlihq/cmd/scarlix-backup/main.go"; then
++        fail "backup passphrase must come from the environment, never argv (v21.7 slice B)"
++        return
++    fi
++    pass "v21.7 slice B: encrypted backup, dry-run restore, update apply with snapshot"
++}
++
+ # ===========================================================================
+ # Explicit schedule, verified against the defined check_* functions before
+ # execution — the summary reports the number of checks actually executed.
+@@ -6926,6 +6957,7 @@ SMOKE_CHECKS=(
+     check_72_voice_service_v21_6
+     check_73_voice_wiring_v21_6
+     check_74_hw_acceptance_v21_7
++    check_75_backup_update_v21_7
+ )
+ 
+ run_check() {
