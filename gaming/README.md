@@ -1,6 +1,6 @@
 > **Aktuálny stav (2026-12-22):** kód v21.7, v21.0–v21.6 a v21.7 A–C uzavreté v kóde, slice D HW dôkaz otvorený, pre-release v21.5-alpha unsigned, HW acceptance otvorená, VERSION 20.0.1 historická.
 
-# SCARLIX OS Gaming Stack — v19.3.1
+# SCARLIX OS Gaming Stack
 
 Read-only inventory, profile-based optional installation, one manifest.
 Implemented from the **Gaming Stack Integration Plan**, re-baselined onto
