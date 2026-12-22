@@ -127,6 +127,11 @@ const (
 	// CapabilityComputeRelease: request release of resources the agent's
 	// owner owns (reconciliation-gated, never silent).
 	CapabilityComputeRelease Capability = "compute.release"
+	// CapabilityVoiceCommand: a risky voice command proposal may pass
+	// the voice approval gate (v21.6 slice D). The grant is the admin's
+	// standing, revocable approval recorded in the registry; the
+	// proposal itself executes nothing here.
+	CapabilityVoiceCommand Capability = "voice.command"
 )
 
 // AllCapabilities is the closed allowlist.
@@ -138,6 +143,7 @@ func AllCapabilities() []Capability {
 		CapabilityComputePlan,
 		CapabilityComputeReserve,
 		CapabilityComputeRelease,
+		CapabilityVoiceCommand,
 	}
 }
 
@@ -145,7 +151,8 @@ func AllCapabilities() []Capability {
 func (c Capability) IsValid() bool {
 	switch c {
 	case CapabilityStatusRead, CapabilityGamingRead, CapabilityModeRequest,
-		CapabilityComputePlan, CapabilityComputeReserve, CapabilityComputeRelease:
+		CapabilityComputePlan, CapabilityComputeReserve, CapabilityComputeRelease,
+		CapabilityVoiceCommand:
 		return true
 	}
 	return false

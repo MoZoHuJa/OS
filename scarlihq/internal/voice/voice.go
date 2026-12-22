@@ -19,15 +19,21 @@ import (
 )
 
 const (
-	CapabilityTranscribe = "voice.transcribe"
-	CapabilitySynthesize = "voice.synthesize"
-	CapabilityCommand    = "voice.command"
+	CapabilityTranscribe    = "voice.transcribe"
+	CapabilitySynthesize    = "voice.synthesize"
+	CapabilityCommand       = "voice.command"
+	CapabilityAssistant     = "voice.assistant"
+	CapabilityMemoryCapture = "voice.memory.capture"
+	CapabilityWake          = "voice.wake"
 
 	// MaxAudioBytes bounds one transcription request. Streaming
 	// wake/VAD sessions get their own contract in a later slice.
 	MaxAudioBytes = 25 << 20
 	// MaxTextRunes bounds one synthesis request.
 	MaxTextRunes = 4000
+	// MaxWakeAudioBytes bounds one wake/VAD clip. Wake listening is
+	// short-clip detection, never an open-ended recording stream.
+	MaxWakeAudioBytes = 5 << 20
 )
 
 var ErrVoice = errors.New("voice: request refused")

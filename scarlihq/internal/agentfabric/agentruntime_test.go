@@ -23,6 +23,7 @@ func TestRuntimeForCapabilityMapping(t *testing.T) {
 		agentkernel.CapabilityModeRequest:    RuntimeCoding,
 		agentkernel.CapabilityComputeReserve: RuntimeCoding,
 		agentkernel.CapabilityComputeRelease: RuntimeCoding,
+		agentkernel.CapabilityVoiceCommand:   RuntimeResearch,
 	}
 	for cap, wantRT := range want {
 		got, ok := RuntimeForCapability(cap)
