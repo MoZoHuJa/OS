@@ -1,0 +1,21 @@
+# Dependabot: keep GitHub Actions and Docker base/compose images current.
+# Add a docker entry per directory that contains a Dockerfile or
+# docker-compose.yml when new stacks are added.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "security"
+  - package-ecosystem: "docker"
+    directory: "/gaming"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "security"

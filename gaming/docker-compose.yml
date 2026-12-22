@@ -38,12 +38,12 @@ services:
     # network, so pair Moonlight by host IP. Ports are LAN-facing by
     # design (TV streaming) - do not expose them to the internet.
     ports:
-      - "47984:47984/tcp"
-      - "47989:47989/tcp"
-      - "48010:48010/tcp"
-      - "47998-48000:47998-48000/udp"
-      - "48002:48002/udp"
-      - "48010:48010/udp"
+      - "${SUNSHINE_BIND_ADDRESS:-127.0.0.1}:47984:47984/tcp"
+      - "${SUNSHINE_BIND_ADDRESS:-127.0.0.1}:47989:47989/tcp"
+      - "${SUNSHINE_BIND_ADDRESS:-127.0.0.1}:48010:48010/tcp"
+      - "${SUNSHINE_BIND_ADDRESS:-127.0.0.1}:47998-48000:47998-48000/udp"
+      - "${SUNSHINE_BIND_ADDRESS:-127.0.0.1}:48002:48002/udp"
+      - "${SUNSHINE_BIND_ADDRESS:-127.0.0.1}:48010:48010/udp"
     volumes:
       - ./sunshine/config:/config
       - /tmp/.X11-unix:/tmp/.X11-unix

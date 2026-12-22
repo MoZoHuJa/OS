@@ -1,0 +1,30 @@
+# Normalize line endings: text files use LF in the repository.
+* text=auto eol=lf
+
+# Scripts and configuration must keep LF endings (Linux/Docker).
+*.sh text eol=lf
+*.bash text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+docker-compose.yaml text eol=lf
+
+# Binary files: never convert line endings or show text diffs.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.tar binary
+*.gz binary
+*.iso binary
+*.img binary
+*.qcow2 binary
+*.vmdk binary
