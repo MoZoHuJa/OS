@@ -1,6 +1,6 @@
 > **Aktuálny stav (2026-12-22):** kód v21.7, v21.0–v21.6 a v21.7 A–C uzavreté v kóde, slice D HW dôkaz otvorený, pre-release v21.5-alpha unsigned, HW acceptance otvorená, VERSION 20.0.1 historická.
 
-# Media Tools templates (v19.6.6, KPK-19.6.5-P2-04)
+# Media Tools templates
 
 A template is a JSON file naming an ffmpeg (or imagemagick) argument list.
 `{input}` and `{output}` are substituted with the sanitized absolute paths
