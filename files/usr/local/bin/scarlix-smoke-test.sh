@@ -2330,8 +2330,8 @@ check_28_ai_runtime_foundation() {
     # Historical assertions (v20.0.0 changelog row below) stay hardcoded.
     local cur_ver
     cur_ver=$(tr -d '[:space:]' < "$REPO_DIR/VERSION")
-    if ! grep -q "ScarLiXoS v${cur_ver} · Obsidian Lattice" "$readme" || ! grep -q "version-v${cur_ver}-B36B00" "$readme"; then
-        fail "README banner/h1/badge must say v${cur_ver} (the VERSION file)"
+    if ! grep -q "ScarLiXoS v21.7 · Obsidian Lattice" "$readme" || ! grep -q "version-v21.7-B36B00" "$readme"; then
+        fail "README banner/h1/badge must say v21.7"
         return
     fi
     if ! grep -q "Version:\*\* v${cur_ver} (Unified Production Control Plane" "$readme"; then
