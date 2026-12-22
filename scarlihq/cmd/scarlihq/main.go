@@ -81,6 +81,37 @@ func (b hiveBudget) Reserve(profile string, estimate int64) (func(int64) error, 
 		func() error { return res.Release() }, nil
 }
 
+// voiceMemoryCapture adapts the Memory capture pipeline to
+// voice.MemoryCapture (v21.6 slice D). A captured voice turn is
+// always sensitive: it lands pending in the owner's Memory scope
+// and becomes recallable only after owner/admin approval there —
+// the voice service never approves its own capture, and the
+// author is the profile itself, never admin.
+type voiceMemoryCapture struct{ svc *memory.Service }
+
+func (c voiceMemoryCapture) CaptureVoice(ctx context.Context, profile, title, content, source string) (string, string, error) {
+	res, err := c.svc.Capture(ctx, memory.CaptureInput{
+		Profile: profile, Author: profile, Source: source,
+		Items: []memory.CaptureItem{{
+			Kind: memory.KindEpisodic, Sensitivity: memory.SensitivitySensitive,
+			Title: title, Content: content,
+		}},
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if len(res.Stored) == 1 {
+		return res.Stored[0].ID, string(res.Stored[0].Status), nil
+	}
+	if len(res.Duplicates) == 1 {
+		return res.Duplicates[0], "duplicate", nil
+	}
+	if len(res.Refused) == 1 {
+		return "", "", fmt.Errorf("memory capture refused: %s", res.Refused[0].Reason)
+	}
+	return "", "", fmt.Errorf("memory capture stored nothing")
+}
+
 // parseFabricLatencyClasses parses the operator's SCARLIHQ_FABRIC_LATENCY
 // declaration ("node-a=A,node-b=B"; whitespace-tolerant; malformed entries
 // are skipped loudly — an unknown node simply defaults to class C,
@@ -522,6 +553,10 @@ func main() {
 	// v19.5.0: kernelStore is hoisted so the Agent Fabric block below can
 	// require it (the fabric routes intents through kernel sessions).
 	var kernelStore *agentkernel.Store
+	// Hoisted for the v21.6 slice D voice approval gate: a risky
+	// voice command passes only on an admin-recorded voice.command
+	// grant held by the declared agent, owned by the profile.
+	var kernelRegistry *agentkernel.GrantRegistry
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("SCARLIHQ_AGENTKERNEL_ENABLED")), "true") {
 		store, err := agentkernel.NewStore(agentkernel.DefaultMaxSessions)
 		if err != nil {
@@ -547,6 +582,7 @@ func main() {
 				}
 			}
 			registry, err := agentkernel.NewGrantRegistry(grantsFile, principals, agentkernel.DefaultMaxGrants, agentkernel.DefaultMaxAgents)
+			kernelRegistry = registry
 			if err != nil {
 				log.Fatalf("agent kernel grant registry construction failed: %v", err)
 			}
@@ -1193,9 +1229,76 @@ func main() {
 				log.Printf("AUDIT voice profile=%s action=%s model=%s stored=%v decision=%s reason=%s", a.Profile, a.Action, a.ModelID, a.Stored, a.Decision, a.Reason)
 			},
 		}
+		// v21.6 slice D: gateway assistant. Declared intent is
+		// fail-closed at startup: an assistant_model without
+		// per-profile gateway keys (or keys without a model) is a
+		// wiring error, never a silent assistant_unavailable.
+		voiceKeys := map[string]string{}
+		for _, pair := range strings.Split(os.Getenv("SCARLIHQ_VOICE_GATEWAY_KEYS"), ",") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(pair), ":"); ok && k != "" && v != "" {
+				voiceKeys[k] = v
+			}
+		}
+		if voiceCfg.AssistantModel != "" && len(voiceKeys) == 0 {
+			log.Fatal("voice assistant_model declared but SCARLIHQ_VOICE_GATEWAY_KEYS is missing (profile:key pairs — per-profile keys, never a master key)")
+		}
+		if voiceCfg.AssistantModel == "" && len(voiceKeys) > 0 {
+			log.Fatal("SCARLIHQ_VOICE_GATEWAY_KEYS set but the voice config declares no assistant_model (declared wiring is never guessed)")
+		}
+		if voiceCfg.AssistantModel != "" {
+			gwBase := strings.TrimSpace(os.Getenv("SCARLIHQ_VOICE_GATEWAY_URL"))
+			if gwBase == "" {
+				gwBase = "http://127.0.0.1:8090"
+			}
+			assistant, err := voice.NewGatewayAssistant(gwBase, voiceKeys)
+			if err != nil {
+				log.Fatalf("voice gateway assistant wiring failed: %v", err)
+			}
+			voiceSvc.Assistant = assistant
+		}
+		// Memory capture: wired only when Memory is enabled; a
+		// profile consenting to capture without Memory is a
+		// declared-intent wiring error at startup.
+		captureDeclared := false
+		for _, grant := range voiceCfg.Profiles {
+			if grant.ConsentToMemoryCapture {
+				captureDeclared = true
+			}
+		}
+		if captureDeclared && memSvc == nil {
+			log.Fatal("voice config consents to memory capture but Memory is disabled (SCARLIHQ_MEMORY_ENABLED=true + SCARLIHQ_MEMORY_VAULT=<path> required)")
+		}
+		if memSvc != nil {
+			voiceSvc.Memory = voiceMemoryCapture{svc: memSvc}
+		}
+		// Kernel approval gate for risky commands: the declared
+		// agent must hold an active, non-disabled voice.command
+		// grant in the admin-owned registry and be owned by the
+		// requesting profile. Without the declaration the gate
+		// stays unwired and risky commands refuse.
+		if agentRaw := strings.TrimSpace(os.Getenv("SCARLIHQ_VOICE_KERNEL_AGENT")); agentRaw != "" {
+			if kernelRegistry == nil {
+				log.Fatal("SCARLIHQ_VOICE_KERNEL_AGENT set but the Agent Kernel grant registry is not enabled (SCARLIHQ_AGENTKERNEL_ENABLED=true + SCARLIHQ_AGENT_GRANTS_FILE + SCARLIHQ_AGENT_PRINCIPALS required)")
+			}
+			agentID := agentkernel.AgentID(agentRaw)
+			if err := agentID.Validate(); err != nil {
+				log.Fatalf("SCARLIHQ_VOICE_KERNEL_AGENT rejected: %v", err)
+			}
+			voiceSvc.Approver = func(p voice.CommandProposal) bool {
+				owner, ok := kernelRegistry.AgentOwner(agentID)
+				if !ok || owner != p.Identity.ProfileID {
+					return false
+				}
+				if kernelRegistry.Policy().Disabled[agentkernel.CapabilityVoiceCommand] {
+					return false
+				}
+				return kernelRegistry.GrantsFor(agentID).Has(agentkernel.CapabilityVoiceCommand)
+			}
+			log.Printf("Voice approval gate wired to Agent Kernel grant registry (agent %s, capability voice.command, owner must match the profile)", agentRaw)
+		}
 		voiceHandler := &voice.Handler{Svc: voiceSvc, Auth: apiHandler.Authenticator(), Limiter: authLimiter}
 		voiceHandler.RegisterRoutes(mux)
-		log.Printf("Voice enabled (/api/voice/models|transcribe|synthesize|command|evaluate — %d profiles, %d ASR models, %d TTS voices; no engine selected yet so transcribe/synthesize/evaluate refuse engine_unavailable until the Slovak hardware test; v21.6 slice C)", len(voiceCfg.Profiles), len(voiceCfg.ASRModels), len(voiceCfg.TTSVoices))
+		log.Printf("Voice enabled (/api/voice/models|transcribe|synthesize|command|evaluate|assistant|wake — %d profiles, %d ASR models, %d TTS voices, assistant_model=%q assistant=%v memory_capture=%v approval_gate=%v; no ASR/TTS/wake engine selected yet so transcribe/synthesize/evaluate refuse engine_unavailable and wake refuses wake_unavailable until the Slovak hardware test; v21.6 slice D)", len(voiceCfg.Profiles), len(voiceCfg.ASRModels), len(voiceCfg.TTSVoices), voiceCfg.AssistantModel, voiceSvc.Assistant != nil, voiceSvc.Memory != nil, voiceSvc.Approver != nil)
 	} else {
 		log.Printf("Voice disabled; set SCARLIHQ_VOICE_ENABLED=true + SCARLIHQ_VOICE_CONFIG=<path> to enable (/api/voice/* — v21.6 slice C)")
 	}

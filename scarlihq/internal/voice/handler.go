@@ -34,6 +34,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/voice/synthesize", h.synthesize)
 	mux.HandleFunc("/api/voice/command", h.command)
 	mux.HandleFunc("/api/voice/evaluate", h.evaluate)
+	mux.HandleFunc("/api/voice/assistant", h.assistant)
+	mux.HandleFunc("/api/voice/wake", h.wake)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
@@ -91,7 +93,8 @@ func decodeStrict(w http.ResponseWriter, r *http.Request, v interface{}) bool {
 
 func (h *Handler) fail(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, ErrEngineUnavailable):
+	case errors.Is(err, ErrEngineUnavailable), errors.Is(err, ErrAssistantUnavailable),
+		errors.Is(err, ErrMemoryUnavailable), errors.Is(err, ErrWakeUnavailable):
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, ErrVoice):
 		writeErr(w, http.StatusForbidden, err.Error())
@@ -111,8 +114,13 @@ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 	asr, tts := h.Svc.Inventory()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"asr_models": asr, "tts_voices": tts,
-		"engine_selected": false,
-		"candidates":      []string{"sherpa-onnx", "whisper.cpp"},
+		"engine_selected":        false,
+		"candidates":             []string{"sherpa-onnx", "whisper.cpp"},
+		"assistant_model":        h.Svc.Cfg.AssistantModel,
+		"assistant_wired":        h.Svc.Assistant != nil,
+		"memory_capture_wired":   h.Svc.Memory != nil,
+		"wake_phrase_declared":   h.Svc.Cfg.WakePhrase != "",
+		"wake_detector_selected": false,
 	})
 }
 
@@ -236,4 +244,92 @@ func (h *Handler) evaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, report)
+}
+
+// assistant runs one spoken turn through the gateway. The body
+// carries no model alias for the assistant, no capability, no
+// consent and no approval — those come from the config/gate.
+func (h *Handler) assistant(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	var req struct {
+		Language        string `json:"language"`
+		ModelID         string `json:"model_id"`
+		AudioBase64     string `json:"audio_base64"`
+		StoreRecording  bool   `json:"store_recording,omitempty"`
+		CaptureToMemory bool   `json:"capture_to_memory,omitempty"`
+		SynthesizeReply bool   `json:"synthesize_reply,omitempty"`
+		VoiceID         string `json:"voice_id,omitempty"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	audio, err := base64.StdEncoding.DecodeString(req.AudioBase64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "audio_base64 is not valid base64")
+		return
+	}
+	turn, err := h.Svc.AssistantTurn(r.Context(), p.Name, AssistantTurnRequest{
+		Language: req.Language, ModelID: req.ModelID, Audio: audio,
+		StoreRecording: req.StoreRecording, CaptureToMemory: req.CaptureToMemory,
+		SynthesizeReply: req.SynthesizeReply, VoiceID: req.VoiceID,
+	})
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	out := map[string]any{
+		"transcript": turn.Transcript.Text, "reply": turn.Reply,
+		"stored": turn.Transcript.Stored,
+	}
+	if turn.MemoryRecordID != "" {
+		out["memory_record_id"] = turn.MemoryRecordID
+		out["memory_status"] = turn.MemoryStatus
+	}
+	if turn.Speech != nil {
+		out["audio_base64"] = base64.StdEncoding.EncodeToString(turn.Speech.Audio)
+		out["media_type"] = turn.Speech.MediaType
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// wake offers one short clip to the wake/VAD detector. The
+// phrase comes from the config; without a detector selected it
+// refuses wake_unavailable (503).
+func (h *Handler) wake(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	var req struct {
+		Language    string `json:"language"`
+		AudioBase64 string `json:"audio_base64"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	audio, err := base64.StdEncoding.DecodeString(req.AudioBase64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "audio_base64 is not valid base64")
+		return
+	}
+	res, err := h.Svc.Wake(r.Context(), p.Name, req.Language, audio)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"detected": res.Detected, "confidence": res.Confidence,
+		"speech_start_ms": res.SpeechStartMS, "speech_end_ms": res.SpeechEndMS,
+	})
 }

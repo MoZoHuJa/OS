@@ -82,6 +82,10 @@ var runtimeCapabilityMap = map[agentkernel.Capability]RuntimeID{
 	agentkernel.CapabilityModeRequest:    RuntimeCoding,
 	agentkernel.CapabilityComputeReserve: RuntimeCoding,
 	agentkernel.CapabilityComputeRelease: RuntimeCoding,
+	// v21.6 slice D: a voice command is a proposal behind the voice
+	// approval gate, not an act this fabric executes — research
+	// (observe/propose) until a deliberate act is wired.
+	agentkernel.CapabilityVoiceCommand: RuntimeResearch,
 }
 
 // RuntimeForCapability returns the runtime a capability executes under.

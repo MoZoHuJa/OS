@@ -156,3 +156,49 @@ mounts `/api/voice/models|transcribe|synthesize|command|evaluate`
   WER differs by more than 0.02 — otherwise the honest verdict is
   to measure more. If Slovak quality misses the agreed bar,
   voice ships as experimental, not as a family feature.
+
+## Slice D: voice wired to gateway, Kernel and Memory (opt-in)
+
+`POST /api/voice/assistant` and `POST /api/voice/wake` join the
+slice C surface. Everything below is declared in the root-owned
+config or the wiring environment — a caller supplies none of it.
+
+- **Assistant turn:** needs `voice.transcribe` + `voice.assistant`
+  and the config-declared `assistant_model` (a gateway alias such
+  as `scarlix-default`). The reply comes through the own gateway
+  (`/v1/chat/completions`) with the profile's own key
+  (`SCARLIHQ_VOICE_GATEWAY_KEYS=profile:key,...`, optional
+  `SCARLIHQ_VOICE_GATEWAY_URL`, loopback/local only), so budget,
+  tier failover and content-free audit apply. Declared model
+  without keys (or keys without a model) fails startup; without
+  the wiring a turn refuses `assistant_unavailable` (503) before
+  any transcription is spent. A synthesized reply additionally
+  needs `voice.synthesize` and a wired TTS engine.
+- **Memory capture:** a separate capability
+  (`voice.memory.capture`) AND a separate consent
+  (`consent_to_memory_capture`) in the config. A captured turn is
+  written through the Memory capture pipeline as
+  sensitive/pending in the owner's scope — recallable only after
+  owner/admin approval in Memory; the voice service never
+  approves its own capture. Consenting in the config while
+  Memory is disabled fails startup; requesting capture without
+  Memory wired refuses `memory_unavailable`.
+- **Kernel approval gate:** risky commands keep refusing without
+  a gate. With `SCARLIHQ_VOICE_KERNEL_AGENT=<kind.name>` the gate
+  is the Agent Kernel grant registry: the declared agent must
+  hold an active, non-disabled `voice.command` grant and be
+  owned by the requesting profile. The grant is the admin's
+  standing, revocable approval; declaring the agent without the
+  registry enabled fails startup.
+- **Wake/VAD:** interface only (`voice.wake` capability +
+  `consent_to_wake` + declared `wake_phrase`, short bounded
+  clips). No detector is selected — that measurement belongs to
+  the hardware test with the ASR/TTS choice — so
+  `POST /api/voice/wake` refuses `wake_unavailable` (503) until
+  a detector is wired. Audit records identity, action, model
+  and decision flags, never transcript, reply or audio.
+
+Not verified in slice D: a real ASR/TTS/wake engine and Slovak
+quality (hardware test), microphone/speaker behaviour, an
+assistant turn against a live gateway tier, and Memory capture
+approval in the family UI on hardware.

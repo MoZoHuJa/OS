@@ -71,9 +71,12 @@ var (
 )
 
 var knownCapabilities = map[string]bool{
-	CapabilityTranscribe: true,
-	CapabilitySynthesize: true,
-	CapabilityCommand:    true,
+	CapabilityTranscribe:    true,
+	CapabilitySynthesize:    true,
+	CapabilityCommand:       true,
+	CapabilityAssistant:     true,
+	CapabilityMemoryCapture: true,
+	CapabilityWake:          true,
 }
 
 // CandidateEngines is the closed candidate set for the Slovak
@@ -85,9 +88,14 @@ var CandidateEngines = map[string]bool{
 }
 
 // ProfileGrant is the root-owned per-profile voice declaration.
+// Slice D consents are separate from capabilities on purpose: a
+// capability says the profile may use a surface, a consent says
+// family data may be retained (Memory capture, wake listening).
 type ProfileGrant struct {
-	Capabilities   []string `json:"capabilities"`
-	ConsentToStore bool     `json:"consent_to_store,omitempty"`
+	Capabilities           []string `json:"capabilities"`
+	ConsentToStore         bool     `json:"consent_to_store,omitempty"`
+	ConsentToMemoryCapture bool     `json:"consent_to_memory_capture,omitempty"`
+	ConsentToWake          bool     `json:"consent_to_wake,omitempty"`
 }
 
 // InventoryEntry is one ASR model or TTS voice the operator has
@@ -100,13 +108,18 @@ type InventoryEntry struct {
 	Licence  string `json:"licence"`
 }
 
-// Config is the root-owned voice service declaration.
+// Config is the root-owned voice service declaration. Slice D
+// adds the assistant model alias (a gateway model id such as
+// scarlix-default, never a URL or path) and the wake phrase;
+// both are declared here, never supplied by a caller.
 type Config struct {
-	Schema      string                  `json:"schema"`
-	Profiles    map[string]ProfileGrant `json:"profiles"`
-	ASRModels   []InventoryEntry        `json:"asr_models,omitempty"`
-	TTSVoices   []InventoryEntry        `json:"tts_voices,omitempty"`
-	StorageRoot string                  `json:"storage_root,omitempty"`
+	Schema         string                  `json:"schema"`
+	Profiles       map[string]ProfileGrant `json:"profiles"`
+	ASRModels      []InventoryEntry        `json:"asr_models,omitempty"`
+	TTSVoices      []InventoryEntry        `json:"tts_voices,omitempty"`
+	StorageRoot    string                  `json:"storage_root,omitempty"`
+	AssistantModel string                  `json:"assistant_model,omitempty"`
+	WakePhrase     string                  `json:"wake_phrase,omitempty"`
 }
 
 func (c Config) Validate() error {
@@ -129,6 +142,12 @@ func (c Config) Validate() error {
 				return fmt.Errorf("%w: profile %s bad or duplicate capability %q", ErrConfig, name, cap)
 			}
 			seen[cap] = true
+		}
+		if grant.ConsentToMemoryCapture && !seen[CapabilityMemoryCapture] {
+			return fmt.Errorf("%w: profile %s consents to memory capture without the %s capability", ErrConfig, name, CapabilityMemoryCapture)
+		}
+		if grant.ConsentToWake && !seen[CapabilityWake] {
+			return fmt.Errorf("%w: profile %s consents to wake listening without the %s capability", ErrConfig, name, CapabilityWake)
 		}
 	}
 	for _, inv := range []struct {
@@ -154,6 +173,23 @@ func (c Config) Validate() error {
 	}
 	if c.StorageRoot != "" && !filepath.IsAbs(c.StorageRoot) {
 		return fmt.Errorf("%w: storage_root must be absolute", ErrConfig)
+	}
+	if c.AssistantModel != "" && !idRe.MatchString(c.AssistantModel) {
+		return fmt.Errorf("%w: bad assistant_model %q (a gateway model alias, never a path or URL)", ErrConfig, c.AssistantModel)
+	}
+	if phrase := strings.TrimSpace(c.WakePhrase); phrase != c.WakePhrase ||
+		len([]rune(phrase)) > 64 || strings.ContainsAny(phrase, "\r\n") {
+		return fmt.Errorf("%w: wake_phrase must be 1..64 runes without surrounding space or newlines", ErrConfig)
+	}
+	for name, grant := range c.Profiles {
+		for _, cap := range grant.Capabilities {
+			if cap == CapabilityAssistant && c.AssistantModel == "" {
+				return fmt.Errorf("%w: profile %s holds %s but no assistant_model is declared", ErrConfig, name, CapabilityAssistant)
+			}
+			if cap == CapabilityWake && c.WakePhrase == "" {
+				return fmt.Errorf("%w: profile %s holds %s but no wake_phrase is declared", ErrConfig, name, CapabilityWake)
+			}
+		}
 	}
 	return nil
 }
@@ -226,8 +262,15 @@ type Service struct {
 	Transcriber Transcriber
 	Synthesizer Synthesizer
 	Approver    func(CommandProposal) bool
-	Audit       func(AuditRecord)
-	Now         func() time.Time
+	// Slice D collaborators, all opt-in and nil-refusing:
+	// Assistant is the gateway chat surface, Memory the Memory
+	// capture pipeline, WakeDetector the wake/VAD engine chosen
+	// after the hardware test.
+	Assistant    Assistant
+	Memory       MemoryCapture
+	WakeDetector WakeDetector
+	Audit        func(AuditRecord)
+	Now          func() time.Time
 }
 
 func (s *Service) audit(r AuditRecord) {
