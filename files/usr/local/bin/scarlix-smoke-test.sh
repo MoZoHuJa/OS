@@ -6816,6 +6816,37 @@ check_73_voice_wiring_v21_6() {
     pass "v21.6 slice D: voice wired to gateway/Kernel/Memory, wake undecided"
 }
 
+
+# check_74 — v21.7 slice A HW acceptance matrix: classes A/B/C,
+# PASS only with evidence, simulation never PASS, UNVERIFIED default.
+check_74_hw_acceptance_v21_7() {
+    echo "--- [74] v21.7 HW acceptance matrix (classes A/B/C, verdict discipline)"
+    local f
+    for f in scarlihq/internal/acceptance/acceptance.go \
+             scarlihq/internal/acceptance/acceptance_test.go \
+             scarlihq/cmd/scarlix-acceptance/main.go \
+             acceptance/measure-hw.sh \
+             docs/HW_ACCEPTANCE.md; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "missing $f (v21.7 slice A)"
+            return
+        fi
+    done
+    if ! grep -q 'scarlix.hw-acceptance/v1' "$REPO_DIR/scarlihq/internal/acceptance/acceptance.go"; then
+        fail "acceptance schema must be scarlix.hw-acceptance/v1"
+        return
+    fi
+    if ! grep -q 'cannot PASS in simulation' "$REPO_DIR/scarlihq/internal/acceptance/acceptance.go"; then
+        fail "simulation must never PASS a hardware scenario (v21.7 slice A)"
+        return
+    fi
+    if ! grep -q 'claims PASS without evidence' "$REPO_DIR/scarlihq/internal/acceptance/acceptance.go"; then
+        fail "PASS must require evidence (v21.7 slice A)"
+        return
+    fi
+    pass "v21.7 slice A: HW acceptance matrix A/B/C, UNVERIFIED default"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6894,6 +6925,7 @@ SMOKE_CHECKS=(
     check_71_media_service_v21_6
     check_72_voice_service_v21_6
     check_73_voice_wiring_v21_6
+    check_74_hw_acceptance_v21_7
 )
 
 run_check() {
