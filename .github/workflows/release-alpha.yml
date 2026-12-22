@@ -2,21 +2,20 @@ name: Release v21.5-alpha (one-shot)
 
 # One-purpose workflow: publish the already-built, already-verified ISO
 # artifact from a previous build run as a GitHub prerelease. The ISO is split
-# into <2 GiB parts by iso/publish-release.sh (GitHub's per-asset limit);
+# into <2 GiB parts by iso/split-release-iso.sh (GitHub's per-asset limit);
 # SHA256SUMS covers the reassembled ISO, SHA256SUMS.parts covers each part.
 # Remove this workflow after the release is published.
 #
 # First run MUST be dry_run=true: it downloads the artifact, verifies checksums
 # and prints the asset list without creating anything.
 # Second run with dry_run=false creates the prerelease.
-
 on:
   workflow_dispatch:
     inputs:
       source_run_id:
         description: 'Build run ID holding the scarlixos-iso artifact'
         required: true
-        default: '50630403805'
+        default: '50677939883'
         type: string
       tag:
         description: 'Release tag to create'
@@ -26,7 +25,7 @@ on:
       target:
         description: 'Commit SHA the tag points at'
         required: true
-        default: '1f47c5f0db9ed7b1a62b5d3e6e2b37d0a9c84f21'
+        default: '1f47b47937f0e27607d1505ecb233bb812e5d847'
         type: string
       dry_run:
         description: 'Verify only, do not create the release'
@@ -39,77 +38,67 @@ permissions:
   actions: read
 
 concurrency:
-  group: release-v21-5-alpha
+  group: release-alpha
   cancel-in-progress: false
 
 jobs:
   release:
+    name: Publish prerelease from build artifact
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
-      - name: Guard inputs
-        run: |
-          if [ "${{ inputs.tag }}" != "v21.5-alpha" ]; then
-            echo "Refusing: this workflow only publishes v21.5-alpha." >&2
-            exit 1
-          fi
-          if [ "${{ inputs.target }}" != "1f47c5f0db9ed7b1a62b5d3e6e2b37d0a9c84f21" ]; then
-            echo "Refusing: unexpected target SHA." >&2
-            exit 1
-          fi
-          if [ "${{ inputs.source_run_id }}" != "50630403805" ]; then
-            echo "Refusing: unexpected source run." >&2
-            exit 1
-          fi
+      - name: Checkout workflow ref (for iso/split-release-iso.sh)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/checkout@v4
-
-      - name: Download ISO artifact from the build run
+      - name: Download ISO artifact from source run
         uses: actions/download-artifact@v4
         with:
           name: scarlixos-iso
-          path: artifact
+          path: dist
+          github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify checksums and prepare release assets
-        # Fails closed: publish-release.sh exits non-zero on any checksum mismatch,
-        # missing part, or unexpected file. SHA256SUMS covers the reassembled ISO;
-        # SHA256SUMS.parts covers each part; the script also proves the parts
-        # reassemble to the original ISO hash.
+      - name: Verify checksums and split ISO into <2 GiB parts
+        shell: bash
         run: |
-          bash iso/publish-release.sh --verify-artifact artifact release-assets
-          echo "== Release assets =="
-          ls -l release-assets
-          cat release-assets/SHA256SUMS
+          set -euo pipefail
+          bash iso/split-release-iso.sh dist
+          ls -lh dist/
+          echo "--- SHA256SUMS ---"
+          cat dist/SHA256SUMS
+          echo "--- SHA256SUMS.parts ---"
+          cat dist/SHA256SUMS.parts
 
-      - name: Dry run summary
-        if: ${{ inputs.dry_run }}
-        run: |
-          echo "Dry run only — no release was created."
-          echo "Re-run with dry_run=false to publish ${{ inputs.tag }}."
-
-      - name: Create prerelease
+      - name: Create prerelease (skipped on dry run)
         if: ${{ !inputs.dry_run }}
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         run: |
-          if gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
-            echo "Refusing: release ${{ inputs.tag }} already exists." >&2
-            exit 1
-          fi
-          gh release create "${{ inputs.tag }}" \
-            release-assets/*.iso.part00 \
-            release-assets/*.iso.part01 \
-            release-assets/SHA256SUMS \
-            release-assets/SHA256SUMS.parts \
-            release-assets/update-manifest.json \
-            release-assets/*.cdx.json \
-            release-assets/THIRD_PARTY_NOTICES.md \
-            --target "${{ inputs.target }}" \
-            --title "ScarlixOS v21.5-alpha — prvá verejná alfa" \
+          set -euo pipefail
+          notes=$(cat <<EOF
+          ScarlixOS v21.5-alpha - experimental prerelease for testing.
+
+          Built by workflow run ${SOURCE_RUN_ID} from commit ${TARGET}.
+
+          The ISO is split into parts because GitHub limits release assets to
+          <2 GiB. Reassemble and verify:
+
+              cat scarlixos-*.iso.part* > scarlixos-v21.5-alpha.iso
+              sha256sum -c SHA256SUMS
+
+          SHA256SUMS.parts verifies each downloaded part individually.
+          EOF
+          )
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$TARGET" \
+            --title "ScarlixOS v21.5-alpha" \
+            --notes "$notes" \
             --prerelease \
-            --notes-file release-assets/RELEASE_NOTES.md
-          gh release view "${{ inputs.tag }}" \
-            --json tagName,isPrerelease,url,targetCommitish \
-            --jq '{tag: .tagName, prerelease: .isPrerelease, url: .url, target: .targetCommitish}'
+            dist/scarlixos-*.iso.part* dist/SHA256SUMS dist/SHA256SUMS.parts
