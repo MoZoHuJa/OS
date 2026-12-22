@@ -1,3 +1,5 @@
+> **Aktuálny stav (2026-12-22):** kód v21.7, v21.0–v21.6 a v21.7 A–C uzavreté v kóde, slice D HW dôkaz otvorený, pre-release v21.5-alpha unsigned, HW acceptance otvorená, VERSION 20.0.1 historická.
+
 # scarlix-iroh-sidecar (v21.4 slice B — skeleton, UNVERIFIED)
 
 Rust sidecar carrying Compute Fabric dial-out over iroh (QUIC).
