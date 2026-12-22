@@ -1,0 +1,60 @@
+diff --git a/files/usr/local/bin/scarlix-smoke-test.sh b/files/usr/local/bin/scarlix-smoke-test.sh
+index 113d7ae..548cfcc 100755
+--- a/files/usr/local/bin/scarlix-smoke-test.sh
++++ b/files/usr/local/bin/scarlix-smoke-test.sh
+@@ -6775,6 +6775,47 @@ check_72_voice_service_v21_6() {
+     pass "v21.6 slice C: voice service opt-in, consent-gated, engine undecided"
+ }
+ 
++
++# check_73 — v21.6 slice D voice wiring: gateway assistant,
++# Memory capture behind consent + pending approval, Kernel grant
++# approval gate, wake/VAD interface without a selected detector.
++check_73_voice_wiring_v21_6() {
++    echo "--- [73] v21.6 voice wiring (gateway/Kernel/Memory, wake interface)"
++    local f
++    for f in scarlihq/internal/voice/assistant.go \
++             scarlihq/internal/voice/assistant_test.go; do
++        if [[ ! -f "$REPO_DIR/$f" ]]; then
++            fail "missing $f (v21.6 slice D)"
++            return
++        fi
++    done
++    if ! grep -q 'assistant_unavailable' "$REPO_DIR/scarlihq/internal/voice/assistant.go"; then
++        fail "assistant turn must refuse fail-closed without the gateway wiring"
++        return
++    fi
++    if ! grep -q 'wake_unavailable' "$REPO_DIR/scarlihq/internal/voice/assistant.go"; then
++        fail "wake must refuse fail-closed without a selected detector"
++        return
++    fi
++    if ! grep -q 'voice.memory.capture' "$REPO_DIR/scarlihq/internal/voice/voice.go"; then
++        fail "memory capture must be its own capability (v21.6 slice D)"
++        return
++    fi
++    if ! grep -q 'SCARLIHQ_VOICE_GATEWAY_KEYS' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
++        fail "gateway assistant keys must be declared wiring in main"
++        return
++    fi
++    if ! grep -q 'SCARLIHQ_VOICE_KERNEL_AGENT' "$REPO_DIR/scarlihq/cmd/scarlihq/main.go"; then
++        fail "kernel approval gate must be declared wiring in main"
++        return
++    fi
++    if ! grep -q 'CapabilityVoiceCommand' "$REPO_DIR/scarlihq/internal/agentkernel/kernel.go"; then
++        fail "voice.command must be a kernel grant capability (v21.6 slice D)"
++        return
++    fi
++    pass "v21.6 slice D: voice wired to gateway/Kernel/Memory, wake undecided"
++}
++
+ # ===========================================================================
+ # Explicit schedule, verified against the defined check_* functions before
+ # execution — the summary reports the number of checks actually executed.
+@@ -6852,6 +6893,7 @@ SMOKE_CHECKS=(
+     check_70_media_voice_v21_6
+     check_71_media_service_v21_6
+     check_72_voice_service_v21_6
++    check_73_voice_wiring_v21_6
+ )
+ 
+ run_check() {
