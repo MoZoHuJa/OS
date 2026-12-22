@@ -26,14 +26,21 @@ if find "$SRC" -name '*.asc' | grep -q .; then
   exit 1
 fi
 
-ISO="$(find "$SRC" -maxdepth 2 -name '*.iso' | head -n1)"
-[ -n "$ISO" ] || { echo "CHYBA: v $SRC nie je žiadne .iso" >&2; exit 1; }
+# Artifact z CI má vnorenú štruktúru (upload-artifact zachováva cestu od
+# spoločného predka iso/out a runner.temp), preto hľadaj rekurzívne
+# a adresár s ISO ber ako koreň artifactu.
+ISO_COUNT="$(find "$SRC" -name '*.iso' | wc -l)"
+[ "$ISO_COUNT" -eq 1 ] || { echo "CHYBA: v $SRC je $ISO_COUNT .iso súborov, čakám presne 1" >&2; exit 1; }
+ISO="$(find "$SRC" -name '*.iso')"
 ISO_NAME="$(basename "$ISO")"
+[ "$ISO_NAME" = "scarlixos-20.0.1-x86_64.iso" ] || { echo "CHYBA: nečakané ISO $ISO_NAME" >&2; exit 1; }
+SRC="$(dirname "$ISO")"
+echo "Koreň artifactu: $SRC"
 
 for f in SHA256SUMS update-manifest.json THIRD_PARTY_NOTICES.md; do
   [ -f "$SRC/$f" ] || { echo "CHYBA: chýba $SRC/$f" >&2; exit 1; }
 done
-SBOM="$(find "$SRC" -maxdepth 2 -name '*.cdx.json' | head -n1)"
+SBOM="$(find "$SRC" -maxdepth 1 -name '*.cdx.json' | head -n1)"
 [ -n "$SBOM" ] || { echo "CHYBA: chýba *.cdx.json (SBOM)" >&2; exit 1; }
 
 echo "== Overenie celku podľa pôvodného SHA256SUMS z CI =="
