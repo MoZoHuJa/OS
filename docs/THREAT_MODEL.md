@@ -90,3 +90,25 @@ with unknown licence or forbidden component, tree scan with every
 P0 rule planted. Gateway, Kernel, Memory, Hive, voice and Fabric
 refusal paths keep their own package tests; this slice does not
 replace them, it gates the release on all of them being green.
+
+## Security audit additions (TM-07 to TM-10)
+
+### TM-07 — Secret leakage through version control
+
+Threat: `.env.*` variants, private keys or certificates are committed by accident and remain recoverable from git history even after deletion.
+Mitigations: `.gitignore` covers `.env.*` (except `.env.example`), private-key and certificate formats (`*.key`, `*.pem`, `*.p12`, `*.pfx`, SSH key names) and disk images; `SECURITY.md` requires immediate rotation of any exposed credential. Residual risk: ignore rules do not stop `git add -f`; enable secret scanning / push protection and review diffs before merging.
+
+### TM-08 — Sunshine streaming ports exposed on all interfaces
+
+Threat: Sunshine (Moonlight) ports published without a bind address are reachable from every interface, including untrusted networks if routing or port-forwarding changes.
+Mitigations: `gaming/docker-compose.yml` binds every Sunshine TCP/UDP port to `${SUNSHINE_BIND_ADDRESS:-127.0.0.1}`; the operator explicitly sets it to a trusted LAN or Tailscale address in the local `.env`. Residual risk: setting `0.0.0.0` or router port-forwarding re-exposes the service; keep Sunshine pairing and web UI credentials strong.
+
+### TM-09 — Supply-chain drift in Actions and Docker images
+
+Threat: unpatched or silently changed GitHub Actions and Docker image tags introduce vulnerabilities or malicious code into builds and the home host.
+Mitigations: `.github/dependabot.yml` checks GitHub Actions and Docker references weekly and opens reviewable update PRs; updates are reviewed before merging, especially major versions. Residual risk: mutable tags such as `latest` can still change between reviews; pin digests for sensitive services where practical.
+
+### TM-10 — Line-ending corruption and binary/ISO mishandling
+
+Threat: CRLF conversion breaks shell scripts, compose files or signing inputs on Linux, while text diffs/merge tools corrupt or bloat the repository with ISO and disk images that may embed secrets.
+Mitigations: `.gitattributes` forces LF for text, scripts and configuration and marks images, archives, `*.iso` and disk images as binary; `.gitignore` keeps ISO/disk images out of the repository. Residual risk: release ISOs still need checksum/signature verification outside git before installation.
