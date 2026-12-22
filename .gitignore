@@ -54,3 +54,29 @@ Thumbs.db
 # Logs
 *.log
 logs/
+
+# Security audit additions: environment variants (keep examples tracked)
+.env.*
+!.env.example
+!**/.env.example
+
+# Private keys and certificates
+*.p12
+*.pfx
+*.pkcs12
+*.jks
+*.keystore
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+*.ppk
+
+# Disk / installer images (large, may contain secrets)
+*.iso
+*.img
+*.qcow2
+*.vmdk
+*.vdi
