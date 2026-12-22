@@ -65,7 +65,10 @@ echo "== SHA256SUMS.parts =="
 (cd "$OUT" && sha256sum "$ISO_NAME".part* > SHA256SUMS.parts && cat SHA256SUMS.parts)
 
 echo "== Kontrola spojenia: hash spojených častí vs. pôvodné SHA256SUMS =="
-EXPECTED="$(awk -v n="$ISO_NAME" '$2==n || $2=="*"n {print $1}' "$SRC/SHA256SUMS")"
+# SHA256SUMS z CI má cestu s prefixom ./ (sha256sum ./iso), preto prefix
+# aj binárny marker * pred porovnaním odstráň.
+EXPECTED="$(awk -v n="$ISO_NAME" '{f=$2; sub(/^\*?\.\//,"",f); sub(/^\*/,"",f); if (f==n) print $1}' "$SRC/SHA256SUMS")"
+[ -n "$EXPECTED" ] || { echo "CHYBA: v SHA256SUMS nie je záznam pre $ISO_NAME" >&2; exit 1; }
 ACTUAL="$(cat "$OUT/$ISO_NAME".part* | sha256sum | awk '{print $1}')"
 echo "očakávaný: $EXPECTED"
 echo "spojený:   $ACTUAL"
