@@ -374,7 +374,7 @@ jobs:
       #   = fast transfer, saves ~30s build time per integration run.)
       - name: Save ScarliHQ image as artifact
         run: docker save scarlihq:ci | gzip > /tmp/scarlihq-ci.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: scarlihq-ci-image
           path: /tmp/scarlihq-ci.tar.gz
@@ -914,7 +914,7 @@ jobs:
         # Small standalone artifact: the serial log must not require
         # downloading the 1.8 GB ISO artifact to inspect.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: scarlixos-boot-log
           path: ${{ runner.temp }}/boot-serial.log
@@ -925,7 +925,7 @@ jobs:
         # serial log as evidence (run #504 uploaded neither, forcing a
         # full rebuild just to inspect the failure).
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: scarlixos-iso
           path: |
