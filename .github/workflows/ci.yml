@@ -22,7 +22,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: Shellcheck
@@ -63,7 +63,7 @@ jobs:
     #   classification table and the check-inventory guard (KPK-04).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run scarlix-smoke-test.sh (online — registry pin checks enabled)
         run: |
           SCARLIX_REPO="$GITHUB_WORKSPACE" bash files/usr/local/bin/scarlix-smoke-test.sh
@@ -98,7 +98,7 @@ jobs:
   bash-syntax:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Bash syntax check
         run: |
           bash -n install.sh
@@ -109,7 +109,7 @@ jobs:
   yaml-validation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -126,7 +126,7 @@ jobs:
   compose-validation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate ALL Docker Compose files
         run: |
           find . -name 'docker-compose*.yml' -not -path './.git/*' | while read f; do
@@ -255,7 +255,7 @@ jobs:
   systemd-validation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate systemd unit files (syntax only)
         run: |
           # systemd-analyze verify fails if ExecStart command doesn't exist on the
@@ -279,7 +279,7 @@ jobs:
   go-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23'
@@ -359,7 +359,7 @@ jobs:
   scarlihq-docker-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build ScarliHQ Docker image
         run: |
           # v18.0.0 P2: use VERSION file as build-arg (was: hardcoded default in Dockerfile)
@@ -455,7 +455,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: scarlihq-docker-build
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # v18.8.2 P2: Download pre-built image artifact (was: rebuilt same image →
       #   slower CI. Now: download from scarlihq-docker-build job + docker load.)
       - uses: actions/download-artifact@v4
@@ -855,7 +855,7 @@ jobs:
     # iso-build job below (manual/tag only — too heavy for every PR).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate ISO profile
         run: bash iso/validate-profile.sh
 
@@ -869,7 +869,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build ISO in privileged Arch container
         # mkarchiso needs loop devices and bind mounts: privileged
         # container via docker run (the workflow container: keyword
