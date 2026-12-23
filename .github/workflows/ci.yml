@@ -110,7 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install PyYAML
@@ -468,7 +468,7 @@ jobs:
       # (Test 10). Pinned for reproducibility (same rationale as pyyaml pinning).
       # v18.8 P1: Add setup-python (was: bare `pip install` on ubuntu-latest 24.04
       #   → PEP 668 "externally-managed-environment" error → job fails before Test 10).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install Python websockets + PyYAML libraries
