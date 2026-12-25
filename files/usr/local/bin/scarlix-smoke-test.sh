@@ -6908,6 +6908,26 @@ check_76_supply_chain_v21_7() {
     pass "v21.7 slice C: supply-chain gate, licences, threat model"
 }
 
+# check_77 — v21.7 licence inventory completeness and front-door docs.
+check_77_licence_inventory_v21_7() {
+    echo "--- [77] v21.7 container licence inventory and docs index"
+    local f img
+    for f in docs/CONTAINER_LICENCES.md docs/README.md CHANGELOG.md CONTRIBUTING.md; do
+        if [[ ! -f "$REPO_DIR/$f" ]]; then
+            fail "missing $f (v21.7 licence inventory)"
+            return
+        fi
+    done
+    while IFS= read -r img; do
+        [[ -z "$img" ]] && continue
+        if ! grep -qF "$img" "$REPO_DIR/docs/CONTAINER_LICENCES.md"; then
+            fail "image missing from licence inventory: $img"
+            return
+        fi
+    done < <(grep -rh "image:" --include="*.yml" --include="*.yaml" "$REPO_DIR" 2>/dev/null | sed 's/.*image: *//' | sort -u)
+    pass "v21.7 licence inventory covers every compose image"
+}
+
 # ===========================================================================
 # Explicit schedule, verified against the defined check_* functions before
 # execution — the summary reports the number of checks actually executed.
@@ -6989,6 +7009,7 @@ SMOKE_CHECKS=(
     check_74_hw_acceptance_v21_7
     check_75_backup_update_v21_7
     check_76_supply_chain_v21_7
+    check_77_licence_inventory_v21_7
 )
 
 run_check() {
