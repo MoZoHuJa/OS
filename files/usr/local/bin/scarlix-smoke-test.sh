@@ -7008,7 +7008,7 @@ SMOKE_CHECKS=(
     check_73_voice_wiring_v21_6
     check_74_hw_acceptance_v21_7
     check_75_backup_update_v21_7
-check_76_supply_chain_v21_7
+    check_76_supply_chain_v21_7
     check_77_licence_inventory_v21_7
 )
 
